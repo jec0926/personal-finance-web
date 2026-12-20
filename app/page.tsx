@@ -1,7 +1,13 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
-import { AmountLineChart, RatioLineChart, type YearPoint } from "@/components/dashboard/yearly-charts";
+import {
+  AmountLineChart,
+  RatioLineChart,
+  SavingsLineChart,
+  type SavingsPoint,
+  type YearPoint,
+} from "@/components/dashboard/yearly-charts";
 import { EmptyState, PageHeader, StatusBadge } from "@/components/ui/finance-ui";
 import { getOrCreateAppUser } from "@/lib/auth/app-user";
 import type { KpiCode } from "@/lib/finance/plan/simulate";
@@ -54,7 +60,7 @@ export default async function DashboardPage({
   const currentYear = Number(report.currentMonth.slice(0, 4));
   const requested = Number(Array.isArray(params.year) ? params.year[0] : params.year);
   const year = Number.isInteger(requested) && requested >= 2000 && requested <= currentYear ? requested : currentYear;
-  const { pnl, years } = await loadYearPnl(supabaseAdmin, user.id, year);
+  const { pnl, years, cashEnd, savingsEnd } = await loadYearPnl(supabaseAdmin, user.id, year);
 
   const targetOf = (code: KpiCode) => report.targets.find((row) => row.code === code)?.value ?? 0;
   const savingGoal = targetOf("MONTHLY_SAVING");
@@ -63,7 +69,7 @@ export default async function DashboardPage({
   const variableGoal = targetOf("VARIABLE_COST_RATIO");
 
   // 선그래프: 아직 오지 않은 달·데이터 없는 달은 null (선이 0으로 떨어지지 않게)
-  const points: YearPoint[] = pnl.map((row) => {
+  const points: YearPoint[] = pnl.map((row, index) => {
     const empty = row.month > report.currentMonth || (row.revenue === 0 && row.opexNet === 0 && row.saved === 0);
     const variable = row.opexVariable - row.opexRecovery;
     return {
@@ -72,7 +78,7 @@ export default async function DashboardPage({
       opexFixed: empty ? null : row.opexFixed,
       opexVariable: empty ? null : variable,
       netIncome: empty ? null : row.netIncome,
-      saved: empty ? null : row.saved,
+      cashEnd: cashEnd[index],
       savingsRate: empty || row.revenue <= 0 ? null : row.netIncome / row.revenue,
       fixedRatio: empty || row.revenue <= 0 ? null : row.opexFixed / row.revenue,
       variableRatio: empty || row.revenue <= 0 ? null : variable / row.revenue,
@@ -89,6 +95,12 @@ export default async function DashboardPage({
   const yearSaved = pnl.reduce((acc, row) => acc + row.saved, 0);
   const yearRate = yearRevenue > 0 ? yearNet / yearRevenue : null;
   const avgNet = closed.length ? yearNet / closed.length : 0;
+  const savingsPoints: SavingsPoint[] = pnl.map((row, index) => ({
+    month: row.month,
+    saved: row.month > report.currentMonth ? null : row.saved,
+    savingsEnd: savingsEnd[index],
+  }));
+  const latestCash = [...cashEnd].reverse().find((value) => value !== null) ?? null;
   const provisional = closed.filter((row) => row.status === "PROVISIONAL").length;
 
   const savingsGroup = report.assetGroups.find((group) => group.label === "저축성");
@@ -168,9 +180,9 @@ export default async function DashboardPage({
                 tone={yearRate !== null && yearRate >= rateGoal ? "good" : "warn"}
               />
               <Tile
-                label="연 실제 적립 (적금·청약)"
-                value={manwon(yearSaved)}
-                sub={`월평균 여력 ${manwon(avgNet)} · 목표 월 ${manwon(savingGoal)}`}
+                label="현금 잉여 (현재 통장 잔액)"
+                value={latestCash === null ? "-" : manwon(latestCash)}
+                sub={`월평균 저축 여력 ${manwon(avgNet)} · 목표 월 ${manwon(savingGoal)}`}
                 tone={avgNet >= savingGoal ? "good" : "warn"}
               />
             </div>
@@ -179,7 +191,8 @@ export default async function DashboardPage({
           <div className="finance-panel rounded-xl p-6">
             <h3 className="text-sm font-semibold text-gray-900">월별 P&L 흐름</h3>
             <p className="mt-1 text-xs text-gray-500">
-              매출 · 고정비 · 변동비(환불 등 차감) · 순이익(저축 여력) · 실제 적립. 점선은 월 저축 목표입니다.
+              매출 · 고정비 · 변동비(환불 등 차감) · 순이익(저축 여력) · 현금 잉여(각 달 마지막 날 입출금 통장 잔액). 점선은 월 저축 목표입니다.
+              적금·청약 적립은 아래 투자·저축 자산에서 봅니다.
             </p>
             <div className="mt-3">
               <AmountLineChart data={points} savingGoal={savingGoal} />
@@ -194,47 +207,6 @@ export default async function DashboardPage({
             </div>
           </div>
 
-          {/* 표 보기 */}
-          <div className="finance-panel overflow-x-auto rounded-xl p-6">
-            <h3 className="text-sm font-semibold text-gray-900">표로 보기</h3>
-            <table className="mt-3 min-w-full text-right text-sm tabular-nums">
-              <thead className="text-xs text-gray-500">
-                <tr className="border-b border-gray-200">
-                  <th className="sticky left-0 bg-white py-2 pr-4 text-left font-medium">항목</th>
-                  {pnl.map((row) => (
-                    <th key={row.month} className="px-2 py-2 font-medium">
-                      {Number(row.month.slice(5))}월
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="text-gray-700">
-                {[
-                  { label: "매출", pick: (p: YearPoint) => p.revenue, ratio: false },
-                  { label: "고정비", pick: (p: YearPoint) => p.opexFixed, ratio: false },
-                  { label: "변동비(순)", pick: (p: YearPoint) => p.opexVariable, ratio: false },
-                  { label: "순이익", pick: (p: YearPoint) => p.netIncome, ratio: false },
-                  { label: "실제 적립", pick: (p: YearPoint) => p.saved, ratio: false },
-                  { label: "저축률", pick: (p: YearPoint) => p.savingsRate, ratio: true },
-                  { label: "고정비율", pick: (p: YearPoint) => p.fixedRatio, ratio: true },
-                  { label: "변동비율", pick: (p: YearPoint) => p.variableRatio, ratio: true },
-                ].map((line) => (
-                  <tr key={line.label} className="border-b border-gray-100">
-                    <td className="sticky left-0 whitespace-nowrap bg-white py-2 pr-4 text-left">{line.label}</td>
-                    {points.map((point) => {
-                      const value = line.pick(point);
-                      return (
-                        <td key={point.month} className="whitespace-nowrap px-2 py-2">
-                          {value === null ? "-" : line.ratio ? pct(value, 0) : Math.round(value / 10000).toLocaleString("ko-KR")}
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <p className="mt-2 text-xs text-gray-500">금액 단위: 만원 · 이번 달은 진행 중이라 숫자가 바뀔 수 있습니다.</p>
-          </div>
         </section>
 
         {/* 투자 */}
@@ -253,6 +225,16 @@ export default async function DashboardPage({
               tone={inv.returnRate === null ? undefined : inv.returnRate >= 0 ? "good" : "warn"}
             />
             <Tile label="저축성 자산 (적금·청약 등)" value={won(savingsGroup?.amount ?? 0)} sub={`올해 적립 ${won(yearSaved)}`} />
+          </div>
+
+          <div className="finance-panel rounded-xl p-6">
+            <h3 className="text-sm font-semibold text-gray-900">저축 적립 추이</h3>
+            <p className="mt-1 text-xs text-gray-500">
+              적금·청약에 넣은 월 적립액과 저축 상품 월말 잔액입니다. 올해 적립 {won(yearSaved)} · 목표 월 {manwon(savingGoal)}
+            </p>
+            <div className="mt-3">
+              <SavingsLineChart data={savingsPoints} />
+            </div>
           </div>
 
           <div className="grid gap-4 lg:grid-cols-2">

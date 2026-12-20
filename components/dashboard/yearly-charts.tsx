@@ -24,7 +24,7 @@ export type YearPoint = {
   opexFixed: number | null;
   opexVariable: number | null;
   netIncome: number | null;
-  saved: number | null;
+  cashEnd: number | null; // 현금 잉여: 월말 입출금 통장 잔액
   savingsRate: number | null;
   fixedRatio: number | null;
   variableRatio: number | null;
@@ -35,7 +35,7 @@ const AMOUNT_SERIES = [
   { key: "opexFixed", label: "고정비", color: "#f47230" },
   { key: "opexVariable", label: "변동비(순)", color: "#00b894" },
   { key: "netIncome", label: "순이익(저축 여력)", color: "#f2a600" },
-  { key: "saved", label: "실제 적립", color: "#ee7fac" },
+  { key: "cashEnd", label: "현금 잉여(월말 통장 잔액)", color: "#6a4ce2" },
 ] as const;
 
 const RATIO_SERIES = [
@@ -148,6 +148,53 @@ export function RatioLineChart({
             <ReferenceLine key={`${series.key}-target`} y={targets[series.target]} stroke={series.color} strokeDasharray="4 4" strokeOpacity={0.7} />
           ))}
           {RATIO_SERIES.map((series) => (
+            <Line
+              key={series.key}
+              type="monotone"
+              dataKey={series.key}
+              stroke={series.color}
+              strokeWidth={2}
+              dot={{ r: 3, strokeWidth: 2, stroke: "#ffffff", fill: series.color }}
+              activeDot={{ r: 5 }}
+              connectNulls={false}
+            />
+          ))}
+        </LineChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+/* 투자·저축 자산: 월 적립액과 저축 상품 월말 잔액 */
+export type SavingsPoint = { month: string; saved: number | null; savingsEnd: number | null };
+
+const SAVINGS_SERIES = [
+  { key: "savingsEnd", label: "저축 상품 잔액(월말)", color: "#257de0" },
+  { key: "saved", label: "월 적립액", color: "#f47230" },
+] as const;
+
+export function SavingsLineChart({ data }: { data: SavingsPoint[] }) {
+  return (
+    <div className="h-64 w-full">
+      <ResponsiveContainer width="100%" height="100%">
+        <LineChart data={data} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
+          <CartesianGrid vertical={false} stroke="#eeeeee" />
+          <XAxis dataKey="month" tickFormatter={monthTick} tickLine={false} axisLine={{ stroke: "#d4d4d4" }} tick={axisTick} />
+          <YAxis tickFormatter={manwon} tickLine={false} axisLine={false} width={56} tick={axisTick} />
+          <Tooltip
+            formatter={(value, name) => [
+              `${Math.round(Number(value)).toLocaleString("ko-KR")}원`,
+              SAVINGS_SERIES.find((series) => series.key === name)?.label ?? String(name),
+            ]}
+            labelFormatter={tooltipLabel}
+            contentStyle={{ borderRadius: 8, borderColor: "#e5e5e5", fontSize: 12 }}
+          />
+          <Legend
+            formatter={(name: string) => (
+              <span className="text-xs text-gray-700">{SAVINGS_SERIES.find((series) => series.key === name)?.label ?? name}</span>
+            )}
+          />
+          {SAVINGS_SERIES.map((series) => (
             <Line
               key={series.key}
               type="monotone"

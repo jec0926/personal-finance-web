@@ -430,11 +430,91 @@ async function loadReviewByMonth(supabase: SupabaseClient, userId: string) {
   return { byMonth, total: data?.length ?? 0 };
 }
 
-/* 대시보드용: 달력 연도 1~12월 P&L + 실제 저축액 */
+/*
+ * 월말 잔액 역산: 최신 재무현황의 잔액에서 그 이후 거래를 되돌린다.
+ *  - 현금(입출금 통장): 자유입출금 자산 합계 ↔ 적금·청약을 뺀 은행 계좌 거래
+ *  - 저축 상품: 저축성 자산 합계 ↔ 적금·청약 계좌 거래
+ * 거래 기록이 시작되기 전 달, 아직 오지 않은 달은 null.
+ */
+async function loadMonthEndBalances(supabase: SupabaseClient, userId: string, months: string[], currentMonth: string) {
+  const empty = { cash: months.map(() => null as number | null), savings: months.map(() => null as number | null) };
+  const { data: snapshot, error } = await supabase
+    .from("asset_snapshots")
+    .select("id, as_of_date")
+    .eq("user_id", userId)
+    .order("as_of_date", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!snapshot) return empty;
+
+  const { data: items, error: itemError } = await supabase
+    .from("asset_snapshot_items")
+    .select("asset_class, amount")
+    .eq("snapshot_id", snapshot.id)
+    .eq("side", "ASSET")
+    .in("asset_class", ["자유입출금 자산", "저축성 자산"]);
+  if (itemError) throw new Error(itemError.message);
+  const cashNow = (items ?? []).filter((row) => row.asset_class === "자유입출금 자산").reduce((sum, row) => sum + Number(row.amount), 0);
+  const savingsNow = (items ?? []).filter((row) => row.asset_class === "저축성 자산").reduce((sum, row) => sum + Number(row.amount), 0);
+
+  const asOf = String(snapshot.as_of_date);
+  const rows: { transaction_date: string; amount: number | string; account_name: string | null }[] = [];
+  for (let offset = 0; ; offset += 1000) {
+    const { data, error: txError } = await supabase
+      .from("transactions")
+      .select("transaction_date, amount, account_name")
+      .eq("user_id", userId)
+      .eq("source_system", "BANKSALAD")
+      .eq("source_type", "BANK")
+      .gte("transaction_date", `${months[0]}-01`)
+      .lte("transaction_date", asOf)
+      .order("id")
+      .range(offset, offset + 999);
+    if (txError) throw new Error(txError.message);
+    rows.push(...(data ?? []));
+    if (!data || data.length < 1000) break;
+  }
+
+  const { data: first } = await supabase
+    .from("transactions")
+    .select("transaction_date")
+    .eq("user_id", userId)
+    .eq("source_system", "BANKSALAD")
+    .eq("source_type", "BANK")
+    .order("transaction_date")
+    .limit(1)
+    .maybeSingle();
+  const firstMonth = first ? String(first.transaction_date).slice(0, 7) : null;
+  const isSavings = (name: string | null) => /(적금|청약)/.test(name ?? "");
+
+  const cash: (number | null)[] = [];
+  const savings: (number | null)[] = [];
+  for (const month of months) {
+    if (month > currentMonth || !firstMonth || month < firstMonth) {
+      cash.push(null);
+      savings.push(null);
+      continue;
+    }
+    const monthEnd = `${addMonths(month, 1)}-01`;
+    let cashAfter = 0;
+    let savingsAfter = 0;
+    for (const row of rows) {
+      if (row.transaction_date < monthEnd) continue;
+      if (isSavings(row.account_name)) savingsAfter += Number(row.amount);
+      else cashAfter += Number(row.amount);
+    }
+    cash.push(cashNow - cashAfter);
+    savings.push(savingsNow - savingsAfter);
+  }
+  return { cash, savings };
+}
+
+/* 대시보드용: 달력 연도 1~12월 P&L + 실제 저축액 + 월말 잔액 */
 export async function loadYearPnl(supabase: SupabaseClient, userId: string, year: number) {
   const currentMonth = currentMonthKst();
   const months = Array.from({ length: 12 }, (_, index) => `${year}-${String(index + 1).padStart(2, "0")}`);
-  const [pnlResult, review, saved, firstTx] = await Promise.all([
+  const [pnlResult, review, saved, firstTx, balances] = await Promise.all([
     supabase
       .from("v_monthly_pnl_live")
       .select("year_month, account_code, section, cost_behavior, is_contra, signed_amount")
@@ -451,6 +531,7 @@ export async function loadYearPnl(supabase: SupabaseClient, userId: string, year
       .order("transaction_date")
       .limit(1)
       .maybeSingle(),
+    loadMonthEndBalances(supabase, userId, months, currentMonth),
   ]);
   if (pnlResult.error) throw new Error(pnlResult.error.message);
   const firstYear = firstTx.data ? Number(String(firstTx.data.transaction_date).slice(0, 4)) : year;
@@ -459,6 +540,8 @@ export async function loadYearPnl(supabase: SupabaseClient, userId: string, year
     currentMonth,
     years: Array.from({ length: lastYear - firstYear + 1 }, (_, index) => firstYear + index),
     pnl: buildPnl((pnlResult.data ?? []) as PnlViewRow[], months, review.byMonth, currentMonth, saved),
+    cashEnd: balances.cash,
+    savingsEnd: balances.savings,
   };
 }
 
