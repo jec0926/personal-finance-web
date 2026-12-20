@@ -1,11 +1,20 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
+import { AiCommentPanel } from "@/components/report/ai-comment-panel";
 import { PnlChart } from "@/components/report/pnl-chart";
 import { EmptyState, MoneyValue, PageHeader, StatusBadge } from "@/components/ui/finance-ui";
 import { getOrCreateAppUser } from "@/lib/auth/app-user";
-import { buildFinanceReport, type Recommendation } from "@/lib/finance/report/build-report";
+import { formatKpi, type KpiCode, KPI_META, meetsTarget } from "@/lib/finance/plan/simulate";
+import { getLatestComment, isAiConfigured } from "@/lib/finance/report/ai-comment";
+import { buildFinanceReport, type PnlMonth, type Recommendation } from "@/lib/finance/report/build-report";
 import { supabaseAdmin } from "@/lib/supabase/admin";
+
+const MONTH_STATUS: Record<PnlMonth["status"], { label: string; className: string }> = {
+  FINAL: { label: "✓ 확정", className: "text-emerald-700" },
+  PROVISIONAL: { label: "! 잠정", className: "text-amber-700" },
+  OPEN: { label: "진행 중", className: "text-gray-400" },
+};
 
 function won(value: number) {
   return `${Math.round(value).toLocaleString("ko-KR")}`;
@@ -55,6 +64,7 @@ export default async function ReportPage() {
 
   const report = await buildFinanceReport(supabaseAdmin, user.id);
   const { snapshot, kpi } = report;
+  const aiComment = snapshot ? await getLatestComment(supabaseAdmin, user.id, report) : null;
 
   if (!snapshot) {
     return (
@@ -78,6 +88,15 @@ export default async function ReportPage() {
   const windowLabel = report.kpiWindow.length
     ? `${monthLabel(report.kpiWindow[0])}~${monthLabel(report.kpiWindow[report.kpiWindow.length - 1])} 평균`
     : "기준 기간 없음";
+
+  const kpiValues: Partial<Record<KpiCode, number | null>> = {
+    SAVINGS_RATE: kpi.savingsRate,
+    FIXED_COST_RATIO: kpi.fixedCostRatio,
+    EMERGENCY_FUND_MONTHS: kpi.emergencyFundMonths,
+    DEBT_TO_ASSET: kpi.debtToAsset,
+    FINANCIAL_NET_WORTH: snapshot.financialNetWorth,
+    NET_WORTH: snapshot.netWorth,
+  };
 
   return (
     <main className="finance-page">
@@ -126,7 +145,7 @@ export default async function ReportPage() {
         <section className="finance-panel rounded-xl p-6">
           <h2 className="finance-section-title">조치 제안</h2>
           <p className="mt-1 text-xs text-gray-500">
-            정해진 기준(비상금 3~6개월, 저축률 30%, 고정비 50%, 대출 금리 3%/5%)으로 계산한 제안입니다. 투자 상품 추천은 아닙니다.
+            목표 KPI(재무 시뮬레이션에서 설정)와 대출 금리 기준(3%/5%)으로 계산한 제안입니다. 투자 상품 추천은 아닙니다.
           </p>
           <ul className="mt-4 space-y-3">
             {report.recommendations.map((item) => (
@@ -142,41 +161,45 @@ export default async function ReportPage() {
           </ul>
         </section>
 
+        <AiCommentPanel comment={aiComment} configured={isAiConfigured()} />
+
         {/* KPI */}
         <section>
-          <h2 className="finance-section-title">월간 KPI <span className="ml-1 text-xs font-normal text-gray-500">{windowLabel}</span></h2>
-          <div className="mt-3 grid grid-cols-2 gap-4 lg:grid-cols-4">
-            <KpiTile
-              label="저축률 (순이익 ÷ 매출)"
-              value={percent(kpi.savingsRate)}
-              target="목표 30% 이상"
-              status={kpi.savingsRate === null ? "none" : kpi.savingsRate >= 0.3 ? "good" : "warn"}
-            />
-            <KpiTile
-              label="고정비율 (고정비 ÷ 매출)"
-              value={percent(kpi.fixedCostRatio)}
-              target="목표 50% 이하"
-              status={kpi.fixedCostRatio === null ? "none" : kpi.fixedCostRatio <= 0.5 ? "good" : "warn"}
-            />
-            <KpiTile
-              label="비상금 (유동자산 ÷ 월 영업비용)"
-              value={kpi.emergencyFundMonths === null ? "-" : `${kpi.emergencyFundMonths.toFixed(1)}개월`}
-              target="목표 3~6개월"
-              status={kpi.emergencyFundMonths === null ? "none" : kpi.emergencyFundMonths >= 3 ? "good" : "warn"}
-            />
-            <KpiTile
-              label="부채비율 (부채 ÷ 자산)"
-              value={percent(kpi.debtToAsset, 0)}
-              target={`대출 평균 금리 ${report.loanSummary.weightedRate?.toFixed(2) ?? "-"}%`}
-              status="none"
-            />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="finance-section-title">
+              월간 KPI <span className="ml-1 text-xs font-normal text-gray-500">{windowLabel}</span>
+              {kpi.status === "PROVISIONAL" ? (
+                <span className="ml-2 align-middle">
+                  <StatusBadge tone="warning">! 잠정 · 기준 기간 검토 필요 {kpi.windowReviewCount}건</StatusBadge>
+                </span>
+              ) : (
+                <span className="ml-2 align-middle"><StatusBadge tone="success">✓ 확정</StatusBadge></span>
+              )}
+            </h2>
+            <Link href="/plan/simulation" className="text-sm font-medium text-gray-700 underline">
+              목표 설정·시뮬레이션
+            </Link>
+          </div>
+          <div className="mt-3 grid grid-cols-2 gap-4 lg:grid-cols-3">
+            {report.targets.map((target) => {
+              const value = kpiValues[target.code] ?? null;
+              return (
+                <KpiTile
+                  key={target.code}
+                  label={`${KPI_META[target.code].label} (${KPI_META[target.code].help})`}
+                  value={formatKpi(target.code, value)}
+                  target={`목표 ${target.comparison === "GTE" ? "≥" : "≤"} ${formatKpi(target.code, target.value)}${target.targetDate ? ` · ${target.targetDate}까지` : ""}`}
+                  status={value === null ? "none" : meetsTarget(value, target) ? "good" : "warn"}
+                />
+              );
+            })}
           </div>
         </section>
 
         {/* P&L */}
         <section className="finance-panel rounded-xl p-6">
           <h2 className="finance-section-title">월별 P&L</h2>
-          <p className="mt-1 text-xs text-gray-500">근로소득을 매출로, 생활비를 영업비용으로 본 관리회계 손익입니다. 저축·투자·대출원금 상환은 손익이 아닌 배분이라 빠져 있습니다.</p>
+          <p className="mt-1 text-xs text-gray-500">근로소득을 매출로, 생활비를 영업비용으로 본 관리회계 손익입니다. 저축·투자·대출원금 상환은 손익이 아닌 배분이라 빠져 있습니다. 검토 필요 거래가 남은 달은 &lsquo;잠정&rsquo;이고, 검토를 마치면 &lsquo;확정&rsquo;으로 바뀝니다.</p>
           {chartMonths.length > 0 && (
             <div className="mt-4">
               <PnlChart data={chartMonths.map((row) => ({ month: row.month, revenue: row.revenue, opexNet: row.opexNet }))} />
@@ -188,7 +211,13 @@ export default async function ReportPage() {
                 <tr className="border-b border-gray-200">
                   <th className="sticky left-0 bg-white py-2 pr-4 text-left font-medium">항목</th>
                   {report.pnl.map((row) => (
-                    <th key={row.month} className="px-3 py-2 font-medium">{monthLabel(row.month)}</th>
+                    <th key={row.month} className="px-3 py-2 font-medium">
+                      {monthLabel(row.month)}
+                      <span className={`block text-[10px] font-semibold ${MONTH_STATUS[row.status].className}`}>
+                        {MONTH_STATUS[row.status].label}
+                        {row.status === "PROVISIONAL" ? ` ${row.reviewCount}` : ""}
+                      </span>
+                    </th>
                   ))}
                 </tr>
               </thead>

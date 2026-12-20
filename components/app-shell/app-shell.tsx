@@ -59,7 +59,11 @@ const NAVIGATION: NavGroup[] = [
     label: "재무계획",
     items: [
       {
-        label: "재무 모델",
+        label: "재무 시뮬레이션",
+        href: "/plan/simulation",
+      },
+      {
+        label: "월별 계획표",
         href: "/plan/model",
       },
     ],
@@ -220,7 +224,7 @@ export default function AppShell({
             },
             {
               label: "계획",
-              href: "/plan/model",
+              href: "/plan/simulation",
             },
           ].map(
             (item) => {

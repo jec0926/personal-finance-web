@@ -2,6 +2,8 @@ import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { type KpiCode, type KpiTarget, mergeTargets } from "../plan/simulate";
+
 /*
  * =========================================================
  * 자산·P&L 리포트
@@ -15,10 +17,6 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 const KPI_WINDOW_MONTHS = 3;
 const TREND_MONTHS = 12;
-const EMERGENCY_FUND_TARGET_MONTHS = 3;
-const EMERGENCY_FUND_COMFORT_MONTHS = 6;
-const SAVINGS_RATE_TARGET = 0.3;
-const FIXED_COST_RATIO_LIMIT = 0.5;
 const LOW_DEBT_RATE = 3;
 const HIGH_DEBT_RATE = 5;
 
@@ -34,6 +32,22 @@ export type PnlMonth = {
   nonOpExpense: number;
   netIncome: number;
   unclassifiedAmount: number;
+  debtService: number; // 대출 원리금 상환 (배분, 손익 아님)
+  reviewCount: number; // 이 달의 검토 필요 거래 수
+  /*
+   * OPEN: 진행 중인 달
+   * PROVISIONAL: 검토 필요 거래가 남아 있어 숫자가 바뀔 수 있음
+   * FINAL: 검토가 끝나 숫자가 확정됨
+   */
+  status: "OPEN" | "PROVISIONAL" | "FINAL";
+};
+
+export type AssetBuckets = {
+  liquid: number;
+  savings: number;
+  invest: number;
+  movable: number;
+  other: number;
 };
 
 export type AssetGroup = {
@@ -68,6 +82,9 @@ export type Recommendation = {
 
 export type FinanceReport = {
   generatedAt: string;
+  currentMonth: string;
+  targets: KpiTarget[];
+  assetBuckets: AssetBuckets;
   snapshot: {
     asOfDate: string;
     totalAssets: number;
@@ -89,6 +106,12 @@ export type FinanceReport = {
     avgRevenue: number;
     avgOpexNet: number;
     avgNetIncome: number;
+    avgOpexFixed: number;
+    avgOpexVariable: number;
+    avgDebtService: number;
+    /* 기준 기간에 검토 필요 거래가 남아 있으면 PROVISIONAL */
+    status: "PROVISIONAL" | "FINAL";
+    windowReviewCount: number;
     savingsRate: number | null;
     fixedCostRatio: number | null;
     emergencyFundMonths: number | null;
@@ -126,6 +149,13 @@ function average(values: number[]) {
   return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0;
 }
 
+function median(values: number[]) {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
 function won(value: number) {
   return `${Math.round(value).toLocaleString("ko-KR")}원`;
 }
@@ -134,7 +164,12 @@ function percent(value: number) {
   return `${(value * 100).toFixed(1)}%`;
 }
 
-function buildPnl(rows: PnlViewRow[], months: string[]): PnlMonth[] {
+function buildPnl(
+  rows: PnlViewRow[],
+  months: string[],
+  reviewByMonth: Map<string, number>,
+  currentMonth: string
+): PnlMonth[] {
   const byMonth = new Map<string, PnlMonth>(
     months.map((month) => [
       month,
@@ -150,7 +185,10 @@ function buildPnl(rows: PnlViewRow[], months: string[]): PnlMonth[] {
         nonOpExpense: 0,
         netIncome: 0,
         unclassifiedAmount: 0,
-      },
+        debtService: 0,
+        reviewCount: reviewByMonth.get(month) ?? 0,
+        status: month >= currentMonth ? "OPEN" : (reviewByMonth.get(month) ?? 0) > 0 ? "PROVISIONAL" : "FINAL",
+      } satisfies PnlMonth,
     ])
   );
 
@@ -162,6 +200,8 @@ function buildPnl(rows: PnlViewRow[], months: string[]): PnlMonth[] {
 
     if (row.account_code === "EXC_UNCLASSIFIED") {
       target.unclassifiedAmount += Math.abs(amount);
+    } else if (row.account_code === "ALLOC_DEBT_SERVICE") {
+      target.debtService -= amount;
     } else if (row.section === "REVENUE") {
       target.revenue += amount;
     } else if (row.section === "OPEX" && row.is_contra) {
@@ -190,6 +230,13 @@ function buildRecommendations(report: Omit<FinanceReport, "recommendations">): R
   const list: Recommendation[] = [];
   const { snapshot, kpi, loanSummary, investmentSummary, dataQuality, assetGroups } = report;
 
+  // 기준치: 재무 시뮬레이션에서 저장한 목표 KPI (없으면 기본값)
+  const targetOf = (code: KpiCode) => report.targets.find((target) => target.code === code)!.value;
+  const emergencyTarget = targetOf("EMERGENCY_FUND_MONTHS");
+  const emergencyComfort = Math.max(6, emergencyTarget * 2);
+  const savingsTarget = targetOf("SAVINGS_RATE");
+  const fixedLimit = targetOf("FIXED_COST_RATIO");
+
   if (dataQuality.reviewRequired > 0) {
     list.push({
       id: "data-review",
@@ -204,24 +251,24 @@ function buildRecommendations(report: Omit<FinanceReport, "recommendations">): R
 
   // 1. 비상금
   if (kpi.emergencyFundMonths !== null) {
-    const target = kpi.avgOpexNet * EMERGENCY_FUND_TARGET_MONTHS;
-    if (kpi.emergencyFundMonths < EMERGENCY_FUND_TARGET_MONTHS) {
+    const target = kpi.avgOpexNet * emergencyTarget;
+    if (kpi.emergencyFundMonths < emergencyTarget) {
       const gap = target - snapshot.liquidAssets;
       const monthsToFill = kpi.avgNetIncome > 0 ? Math.ceil(gap / kpi.avgNetIncome) : null;
       list.push({
         id: "emergency-fund",
         tone: "warning",
         title: `비상금이 생활비 ${kpi.emergencyFundMonths.toFixed(1)}개월분이에요`,
-        detail: `예상치 못한 지출에 대비해 최소 ${EMERGENCY_FUND_TARGET_MONTHS}개월분(${won(target)})을 입출금 통장이나 파킹통장에 두는 것을 먼저 권합니다. 부족분 ${won(gap)}${monthsToFill ? `은 지금 저축 속도면 약 ${monthsToFill}개월` : ""}이 걸립니다.`,
+        detail: `예상치 못한 지출에 대비해 최소 ${emergencyTarget}개월분(${won(target)})을 입출금 통장이나 파킹통장에 두는 것을 먼저 권합니다. 부족분 ${won(gap)}${monthsToFill ? `은 지금 저축 속도면 약 ${monthsToFill}개월` : ""}이 걸립니다.`,
         basis: `유동자산 ${won(snapshot.liquidAssets)} ÷ 최근 ${KPI_WINDOW_MONTHS}개월 평균 영업비용 ${won(kpi.avgOpexNet)}`,
       });
-    } else if (kpi.emergencyFundMonths >= EMERGENCY_FUND_COMFORT_MONTHS) {
-      const excess = snapshot.liquidAssets - kpi.avgOpexNet * EMERGENCY_FUND_COMFORT_MONTHS;
+    } else if (kpi.emergencyFundMonths >= emergencyComfort) {
+      const excess = snapshot.liquidAssets - kpi.avgOpexNet * emergencyComfort;
       list.push({
         id: "emergency-fund-excess",
         tone: "info",
         title: "입출금 통장에 필요 이상 돈이 머물러 있어요",
-        detail: `비상금 ${EMERGENCY_FUND_COMFORT_MONTHS}개월분을 넘는 약 ${won(excess)}은 적금·채권형·적립식 투자 등 목적에 맞는 곳으로 옮기는 것을 검토해 보세요.`,
+        detail: `비상금 ${emergencyComfort}개월분을 넘는 약 ${won(excess)}은 적금·채권형·적립식 투자 등 목적에 맞는 곳으로 옮기는 것을 검토해 보세요.`,
         basis: `비상금 ${kpi.emergencyFundMonths.toFixed(1)}개월분`,
       });
     } else {
@@ -229,7 +276,7 @@ function buildRecommendations(report: Omit<FinanceReport, "recommendations">): R
         id: "emergency-fund-ok",
         tone: "success",
         title: `비상금 ${kpi.emergencyFundMonths.toFixed(1)}개월분을 확보했어요`,
-        detail: `${EMERGENCY_FUND_TARGET_MONTHS}~${EMERGENCY_FUND_COMFORT_MONTHS}개월 구간입니다. 이제 매달 생기는 여유자금을 저축·투자 쪽으로 배분해도 됩니다.`,
+        detail: `${emergencyTarget}~${emergencyComfort}개월 구간입니다. 이제 매달 생기는 여유자금을 저축·투자 쪽으로 배분해도 됩니다.`,
         basis: `유동자산 ${won(snapshot.liquidAssets)}`,
       });
     }
@@ -237,12 +284,12 @@ function buildRecommendations(report: Omit<FinanceReport, "recommendations">): R
 
   // 2. 저축률
   if (kpi.savingsRate !== null) {
-    if (kpi.savingsRate < SAVINGS_RATE_TARGET) {
-      const needed = (SAVINGS_RATE_TARGET - kpi.savingsRate) * kpi.avgRevenue;
+    if (kpi.savingsRate < savingsTarget) {
+      const needed = (savingsTarget - kpi.savingsRate) * kpi.avgRevenue;
       list.push({
         id: "savings-rate",
         tone: "warning",
-        title: `저축률 ${percent(kpi.savingsRate)}, 목표 ${percent(SAVINGS_RATE_TARGET)}에 못 미쳐요`,
+        title: `저축률 ${percent(kpi.savingsRate)}, 목표 ${percent(savingsTarget)}에 못 미쳐요`,
         detail: `목표까지 월 ${won(needed)}을 더 남겨야 합니다. 변동비(식비·쇼핑 등)에서 줄일 항목을 거래내역에서 확인해 보세요.`,
         basis: `최근 ${KPI_WINDOW_MONTHS}개월 평균 순이익 ${won(kpi.avgNetIncome)} ÷ 평균 매출 ${won(kpi.avgRevenue)}`,
       });
@@ -250,7 +297,7 @@ function buildRecommendations(report: Omit<FinanceReport, "recommendations">): R
       list.push({
         id: "savings-rate-ok",
         tone: "success",
-        title: `저축률 ${percent(kpi.savingsRate)}로 목표(${percent(SAVINGS_RATE_TARGET)}) 이상이에요`,
+        title: `저축률 ${percent(kpi.savingsRate)}로 목표(${percent(savingsTarget)}) 이상이에요`,
         detail: `월 평균 ${won(kpi.avgNetIncome)}이 남고 있습니다. 이 돈이 어디로 가는지(적금·투자·상환) 정해 두면 자산이 더 빨리 늘어납니다.`,
         basis: `최근 ${KPI_WINDOW_MONTHS}개월 평균`,
       });
@@ -258,13 +305,13 @@ function buildRecommendations(report: Omit<FinanceReport, "recommendations">): R
   }
 
   // 3. 고정비
-  if (kpi.fixedCostRatio !== null && kpi.fixedCostRatio > FIXED_COST_RATIO_LIMIT) {
+  if (kpi.fixedCostRatio !== null && kpi.fixedCostRatio > fixedLimit) {
     list.push({
       id: "fixed-cost",
       tone: "warning",
       title: `고정비가 매출의 ${percent(kpi.fixedCostRatio)}예요`,
       detail: "고정비는 한 번 줄이면 매달 효과가 납니다. 통신·보험·구독을 먼저 점검해 보세요.",
-      basis: `고정비 한도 기준 ${percent(FIXED_COST_RATIO_LIMIT)}`,
+      basis: `고정비 한도 기준 ${percent(fixedLimit)}`,
     });
   }
 
@@ -290,7 +337,7 @@ function buildRecommendations(report: Omit<FinanceReport, "recommendations">): R
   }
 
   // 5. 투자
-  const emergencyOk = kpi.emergencyFundMonths !== null && kpi.emergencyFundMonths >= EMERGENCY_FUND_TARGET_MONTHS;
+  const emergencyOk = kpi.emergencyFundMonths !== null && kpi.emergencyFundMonths >= emergencyTarget;
   if (investmentSummary.valuation <= 0) {
     list.push({
       id: "investment-none",
@@ -356,10 +403,11 @@ export async function buildFinanceReport(supabase: SupabaseClient, userId: strin
       .gte("year_month", `${months[0]}-01`),
     supabase
       .from("transactions")
-      .select("id", { count: "exact", head: true })
+      .select("transaction_date")
       .eq("user_id", userId)
       .eq("include_in_ledger", true)
-      .eq("review_required", true),
+      .eq("review_required", true)
+      .limit(5000),
     supabase
       .from("transactions")
       .select("amount")
@@ -370,6 +418,32 @@ export async function buildFinanceReport(supabase: SupabaseClient, userId: strin
 
   for (const result of [snapshotResult, pnlResult, reviewResult, corpCardResult]) {
     if (result.error) throw new Error(result.error.message);
+  }
+
+  const { data: targetRows, error: targetError } = await supabase
+    .from("kpi_targets")
+    .select("kpi_code, comparison, target_value, target_date, effective_from")
+    .eq("user_id", userId)
+    .order("effective_from", { ascending: false });
+  if (targetError) throw new Error(targetError.message);
+
+  // 코드별 가장 최근 목표만 사용
+  const latestTargets = new Map<string, KpiTarget>();
+  for (const row of targetRows ?? []) {
+    if (latestTargets.has(row.kpi_code)) continue;
+    latestTargets.set(row.kpi_code, {
+      code: row.kpi_code as KpiCode,
+      comparison: row.comparison,
+      value: Number(row.target_value),
+      targetDate: row.target_date ? String(row.target_date).slice(0, 7) : null,
+    });
+  }
+  const targets = mergeTargets([...latestTargets.values()]);
+
+  const reviewByMonth = new Map<string, number>();
+  for (const row of reviewResult.data ?? []) {
+    const month = monthKey(row.transaction_date);
+    reviewByMonth.set(month, (reviewByMonth.get(month) ?? 0) + 1);
   }
 
   const snapshotRow = snapshotResult.data;
@@ -455,7 +529,20 @@ export async function buildFinanceReport(supabase: SupabaseClient, userId: strin
   const invPrincipal = investments.reduce((sum, row) => sum + row.principal, 0);
   const invValuation = investments.reduce((sum, row) => sum + row.valuation, 0);
 
-  const pnl = buildPnl((pnlResult.data ?? []) as PnlViewRow[], months);
+  const pnl = buildPnl((pnlResult.data ?? []) as PnlViewRow[], months, reviewByMonth, currentMonth);
+
+  const groupAmount = (label: string) => assetGroups.find((group) => group.label === label)?.amount ?? 0;
+  const liquid = snapshot?.liquidAssets ?? 0;
+  const assetBuckets: AssetBuckets = {
+    liquid,
+    savings: groupAmount("저축성"),
+    invest: groupAmount("투자성"),
+    movable: movableAmount,
+    other: Math.max(
+      0,
+      (snapshot?.totalAssets ?? 0) - liquid - groupAmount("저축성") - groupAmount("투자성") - movableAmount
+    ),
+  };
 
   // 이번 달은 진행 중이므로 제외하고, 매출이 있는 최근 달로 KPI를 계산
   const closedMonths = pnl.filter((row) => row.month < currentMonth && row.revenue > 0);
@@ -464,9 +551,13 @@ export async function buildFinanceReport(supabase: SupabaseClient, userId: strin
   const avgOpexNet = average(window.map((row) => row.opexNet));
   const avgNetIncome = average(window.map((row) => row.netIncome));
   const avgFixed = average(window.map((row) => row.opexFixed));
+  const windowReviewCount = window.reduce((sum, row) => sum + row.reviewCount, 0);
 
   const base = {
     generatedAt: new Date().toISOString(),
+    currentMonth,
+    targets,
+    assetBuckets,
     snapshot,
     assetGroups,
     loans,
@@ -487,13 +578,20 @@ export async function buildFinanceReport(supabase: SupabaseClient, userId: strin
       avgRevenue,
       avgOpexNet,
       avgNetIncome,
+      avgOpexFixed: avgFixed,
+      // 비용회수(환불·더치페이 등)는 변동비에서 차감
+      avgOpexVariable: average(window.map((row) => row.opexVariable - row.opexRecovery)),
+      // 정기 상환액: 목돈 조기상환에 휘둘리지 않도록 최근 6개월 중앙값
+      avgDebtService: median(pnl.filter((row) => row.month < currentMonth).slice(-6).map((row) => row.debtService)),
+      status: windowReviewCount > 0 ? ("PROVISIONAL" as const) : ("FINAL" as const),
+      windowReviewCount,
       savingsRate: avgRevenue > 0 ? avgNetIncome / avgRevenue : null,
       fixedCostRatio: avgRevenue > 0 ? avgFixed / avgRevenue : null,
       emergencyFundMonths: snapshot && avgOpexNet > 0 ? snapshot.liquidAssets / avgOpexNet : null,
       debtToAsset: snapshot && snapshot.totalAssets > 0 ? snapshot.totalLiabilities / snapshot.totalAssets : null,
     },
     dataQuality: {
-      reviewRequired: reviewResult.count ?? 0,
+      reviewRequired: reviewResult.data?.length ?? 0,
       unclassifiedAmount: pnl.reduce((sum, row) => sum + row.unclassifiedAmount, 0),
       corpCardOutstanding: (corpCardResult.data ?? []).reduce((sum, row) => sum + Number(row.amount), 0),
     },

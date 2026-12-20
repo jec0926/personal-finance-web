@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { GmailNotConfiguredError, syncBanksaladFromGmail } from "@/lib/finance/banksalad/gmail";
+import { generateMonthlyComment, isAiConfigured } from "@/lib/finance/report/ai-comment";
+import { buildFinanceReport } from "@/lib/finance/report/build-report";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 
 export const runtime = "nodejs";
@@ -46,10 +48,26 @@ export async function GET(request: NextRequest) {
       console.error("banksalad gmail import failed:", outcome.error);
     }
 
+    const imported = result.outcomes.filter((outcome) => outcome.status === "IMPORTED").length;
+
+    // 새 데이터가 들어왔으면 월간 AI 코멘트도 갱신 (숫자가 같으면 다시 만들지 않음)
+    let aiComment: "UPDATED" | "SKIPPED" | "FAILED" = "SKIPPED";
+    if (imported > 0 && isAiConfigured()) {
+      try {
+        const report = await buildFinanceReport(supabaseAdmin, user.id);
+        await generateMonthlyComment(supabaseAdmin, user.id, report);
+        aiComment = "UPDATED";
+      } catch (error) {
+        aiComment = "FAILED";
+        console.error("ai comment failed:", error instanceof Error ? error.message : error);
+      }
+    }
+
     return NextResponse.json({
       success: failed.length === 0,
       matchedMessages: result.matchedMessages,
-      imported: result.outcomes.filter((outcome) => outcome.status === "IMPORTED").length,
+      aiComment,
+      imported,
       duplicate: result.outcomes.filter((outcome) => outcome.status === "DUPLICATE").length,
       skipped: result.outcomes.filter((outcome) => outcome.status === "SKIPPED").length,
       failed: failed.length,
