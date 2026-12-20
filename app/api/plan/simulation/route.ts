@@ -99,6 +99,7 @@ export async function GET() {
       baseline,
       current: {
         SAVINGS_RATE: report.kpi.savingsRate,
+        MONTHLY_SAVING: report.kpi.monthlySaving,
         FIXED_COST_RATIO: report.kpi.fixedCostRatio,
         VARIABLE_COST_RATIO: report.kpi.variableCostRatio,
         EMERGENCY_FUND_MONTHS: report.kpi.emergencyFundMonths,

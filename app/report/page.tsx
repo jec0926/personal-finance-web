@@ -89,8 +89,22 @@ export default async function ReportPage() {
     ? `${monthLabel(report.kpiWindow[0])}~${monthLabel(report.kpiWindow[report.kpiWindow.length - 1])} 평균`
     : "기준 기간 없음";
 
+  // 저축 목표 (재무 시뮬레이션에서 설정한 월 저축액·저축률)
+  const targetOf = (code: KpiCode) => report.targets.find((row) => row.code === code)?.value ?? 0;
+  const savingGoal = targetOf("MONTHLY_SAVING");
+  const rateGoal = targetOf("SAVINGS_RATE");
+  const fixedGoal = targetOf("FIXED_COST_RATIO");
+  const variableGoal = targetOf("VARIABLE_COST_RATIO");
+  const avgNonOpNet = kpi.avgNetIncome - (kpi.avgRevenue - kpi.avgOpexNet);
+  const opexLimit = kpi.avgRevenue + avgNonOpNet - savingGoal;
+  const savingGap = kpi.avgNetIncome - savingGoal;
+  const thisMonth = report.pnl.find((row) => row.month === report.currentMonth);
+  const lastMonth = [...report.pnl].reverse().find((row) => row.month < report.currentMonth);
+  const recentMonths = report.pnl.filter((row) => row.revenue > 0 || row.saved > 0).slice(-6);
+
   const kpiValues: Partial<Record<KpiCode, number | null>> = {
     SAVINGS_RATE: kpi.savingsRate,
+    MONTHLY_SAVING: kpi.monthlySaving,
     FIXED_COST_RATIO: kpi.fixedCostRatio,
     VARIABLE_COST_RATIO: kpi.variableCostRatio,
     EMERGENCY_FUND_MONTHS: kpi.emergencyFundMonths,
@@ -108,6 +122,99 @@ export default async function ReportPage() {
           description={`재무현황은 ${snapshot.asOfDate} 뱅크샐러드 기준, 지표는 ${windowLabel}(마감된 달)입니다.`}
           actions={<Link href="/finance/review" className="finance-secondary">거래 검토 {report.dataQuality.reviewRequired}건</Link>}
         />
+
+        {/* 저축 목표 */}
+        <section className="finance-panel rounded-xl p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="finance-section-title">
+              저축 목표 · 월 {won(savingGoal / 10000)}만원 (저축률 {percent(rateGoal, 0)})
+            </h2>
+            <Link href="/plan/simulation" className="text-sm font-medium text-gray-700 underline">목표 바꾸기</Link>
+          </div>
+          <div className="mt-4 grid gap-4 md:grid-cols-3">
+            <div className="rounded-lg border border-gray-200 p-4">
+              <p className="text-xs font-medium text-gray-500">저축 여력 (순이익, {windowLabel})</p>
+              <p className="mt-2 text-2xl font-semibold tabular-nums text-gray-950">{won(kpi.avgNetIncome)}원</p>
+              <p className={`mt-1 text-sm font-semibold ${savingGap >= 0 ? "text-emerald-700" : "text-amber-700"}`}>
+                {savingGap >= 0 ? `✓ 목표보다 ${won(savingGap)}원 여유` : `! 목표까지 월 ${won(-savingGap)}원 부족`}
+              </p>
+              <p className="mt-1 text-xs text-gray-500">저축률 {percent(kpi.savingsRate)} · 목표 {percent(rateGoal, 0)}</p>
+            </div>
+            <div className="rounded-lg border border-gray-200 p-4">
+              <p className="text-xs font-medium text-gray-500">실제 적립 (적금·청약 입금)</p>
+              <p className="mt-2 text-2xl font-semibold tabular-nums text-gray-950">{won(thisMonth?.saved ?? 0)}원</p>
+              <p className="mt-1 text-xs text-gray-500">
+                이번 달 · 지난달 {won(lastMonth?.saved ?? 0)}원
+              </p>
+              <div className="mt-2 h-2 rounded-full bg-gray-100">
+                <div
+                  className="h-2 rounded-full bg-[#257de0]"
+                  style={{ width: `${Math.min(100, ((thisMonth?.saved ?? 0) / Math.max(savingGoal, 1)) * 100)}%` }}
+                />
+              </div>
+              <p className="mt-1 text-xs text-gray-500">
+                목표의 {percent((thisMonth?.saved ?? 0) / Math.max(savingGoal, 1), 0)} · 여력({won(kpi.avgNetIncome)}원) 중 적립하지 않은 돈은 입출금 통장에 남아 있어요
+              </p>
+            </div>
+            <div className="rounded-lg border border-gray-200 p-4">
+              <p className="text-xs font-medium text-gray-500">목표를 위한 월 생활비 한도</p>
+              <p className="mt-2 text-2xl font-semibold tabular-nums text-gray-950">{won(opexLimit)}원</p>
+              <p className={`mt-1 text-sm font-semibold ${kpi.avgOpexNet <= opexLimit ? "text-emerald-700" : "text-amber-700"}`}>
+                현재 {won(kpi.avgOpexNet)}원{kpi.avgOpexNet > opexLimit ? ` · 월 ${won(kpi.avgOpexNet - opexLimit)}원 줄여야 함` : " · 한도 이내"}
+              </p>
+              <p className="mt-1 text-xs text-gray-500">
+                고정비 {won(kpi.avgOpexFixed)} / 한도 {won(kpi.avgRevenue * fixedGoal)} ({percent(fixedGoal, 0)}) · 변동비 {won(kpi.avgOpexVariable)} / 한도{" "}
+                {won(kpi.avgRevenue * variableGoal)} ({percent(variableGoal, 0)})
+              </p>
+            </div>
+          </div>
+          <div className="mt-5 overflow-x-auto">
+            <table className="min-w-full text-right text-sm tabular-nums">
+              <thead className="text-xs text-gray-500">
+                <tr className="border-b border-gray-200">
+                  <th className="py-2 pr-3 text-left font-medium">월</th>
+                  <th className="py-2 pr-3 font-medium">매출</th>
+                  <th className="py-2 pr-3 font-medium">생활비</th>
+                  <th className="py-2 pr-3 font-medium">순이익(저축 여력)</th>
+                  <th className="py-2 pr-3 font-medium">저축률</th>
+                  <th className="py-2 pr-3 font-medium">실제 적립</th>
+                  <th className="py-2 font-medium">목표 {won(savingGoal / 10000)}만원</th>
+                </tr>
+              </thead>
+              <tbody>
+                {recentMonths.map((row) => {
+                  const rate = row.revenue > 0 ? row.netIncome / row.revenue : null;
+                  const open = row.status === "OPEN";
+                  return (
+                    <tr key={row.month} className="border-b border-gray-100">
+                      <td className="py-2 pr-3 text-left">
+                        {monthLabel(row.month)}
+                        <span className={`ml-1 text-[10px] font-semibold ${MONTH_STATUS[row.status].className}`}>{MONTH_STATUS[row.status].label}</span>
+                      </td>
+                      <td className="py-2 pr-3">{won(row.revenue)}</td>
+                      <td className="py-2 pr-3">{won(row.opexNet)}</td>
+                      <td className={`py-2 pr-3 font-semibold ${row.netIncome < 0 ? "text-red-600" : "text-gray-950"}`}>{won(row.netIncome)}</td>
+                      <td className="py-2 pr-3">{percent(rate)}</td>
+                      <td className="py-2 pr-3">{row.saved ? won(row.saved) : "-"}</td>
+                      <td className="py-2">
+                        {open ? (
+                          <span className="text-xs text-gray-400">진행 중</span>
+                        ) : row.netIncome >= savingGoal ? (
+                          <span className="text-xs font-semibold text-emerald-700">✓ 달성</span>
+                        ) : (
+                          <span className="text-xs font-semibold text-amber-700">! {won(savingGoal - row.netIncome)} 부족</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-2 text-xs text-gray-500">
+            저축 여력 = 매출 − 생활비 + 영업외 손익(대출 상환 전). 실제 적립은 적금·청약 계좌로 들어간 금액입니다.
+          </p>
+        </section>
 
         {/* 자산 요약 */}
         <section className="grid gap-4 lg:grid-cols-[1.3fr_2fr]">
@@ -181,7 +288,7 @@ export default async function ReportPage() {
               목표 설정·시뮬레이션
             </Link>
           </div>
-          <div className="mt-3 grid grid-cols-2 gap-4 lg:grid-cols-3">
+          <div className="mt-3 grid grid-cols-2 gap-4 lg:grid-cols-4">
             {report.targets.filter((target) => KPI_ORDER.includes(target.code)).map((target) => {
               const value = kpiValues[target.code] ?? null;
               return (
@@ -232,6 +339,7 @@ export default async function ReportPage() {
                   { label: "영업외수익", key: "nonOpIncome" as const, strong: false },
                   { label: "영업외비용", key: "nonOpExpense" as const, strong: false },
                   { label: "순이익", key: "netIncome" as const, strong: true },
+                  { label: "└ 적금·청약 적립", key: "saved" as const, strong: false },
                 ].map((line) => (
                   <tr key={line.key} className={`border-b border-gray-100 ${line.strong ? "font-semibold text-gray-950" : ""}`}>
                     <td className="sticky left-0 whitespace-nowrap bg-white py-2 pr-4 text-left">{line.label}</td>

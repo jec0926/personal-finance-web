@@ -34,6 +34,7 @@ export type PnlMonth = {
   netIncome: number;
   unclassifiedAmount: number;
   debtService: number; // 대출 원리금 상환 (배분, 손익 아님)
+  saved: number; // 적금·청약 계좌에 실제로 넣은 금액
   reviewCount: number; // 이 달의 검토 필요 거래 수
   /*
    * OPEN: 진행 중인 달
@@ -115,6 +116,7 @@ export type FinanceReport = {
     windowReviewCount: number;
     savingsRate: number | null;
     fixedCostRatio: number | null;
+    monthlySaving: number;
     variableCostRatio: number | null;
     emergencyFundMonths: number | null;
     debtToAsset: number | null;
@@ -170,7 +172,8 @@ function buildPnl(
   rows: PnlViewRow[],
   months: string[],
   reviewByMonth: Map<string, number>,
-  currentMonth: string
+  currentMonth: string,
+  savedByMonth: Map<string, number> = new Map()
 ): PnlMonth[] {
   const byMonth = new Map<string, PnlMonth>(
     months.map((month) => [
@@ -188,6 +191,7 @@ function buildPnl(
         netIncome: 0,
         unclassifiedAmount: 0,
         debtService: 0,
+        saved: savedByMonth.get(month) ?? 0,
         reviewCount: reviewByMonth.get(month) ?? 0,
         status: month >= currentMonth ? "OPEN" : (reviewByMonth.get(month) ?? 0) > 0 ? "PROVISIONAL" : "FINAL",
       } satisfies PnlMonth,
@@ -386,6 +390,78 @@ function buildRecommendations(report: Omit<FinanceReport, "recommendations">): R
   return list.sort((a, b) => order[a.tone] - order[b.tone]);
 }
 
+/* 적금·청약 계좌 입금 = 실제 저축액 (mark_savings_deposits와 같은 기준) */
+async function loadSavedByMonth(supabase: SupabaseClient, userId: string, fromMonth: string, toMonth: string) {
+  const { data, error } = await supabase
+    .from("transactions")
+    .select("transaction_date, amount, account_name")
+    .eq("user_id", userId)
+    .eq("include_in_ledger", true)
+    .eq("source_type", "BANK")
+    .eq("pnl_account_code", "ALLOC_SAVING")
+    .gt("amount", 0)
+    .or("account_name.ilike.%적금%,account_name.ilike.%청약%")
+    .gte("transaction_date", `${fromMonth}-01`)
+    .lt("transaction_date", `${addMonths(toMonth, 1)}-01`)
+    .limit(1000);
+  if (error) throw new Error(error.message);
+  const byMonth = new Map<string, number>();
+  for (const row of data ?? []) {
+    const month = monthKey(row.transaction_date);
+    byMonth.set(month, (byMonth.get(month) ?? 0) + Number(row.amount));
+  }
+  return byMonth;
+}
+
+async function loadReviewByMonth(supabase: SupabaseClient, userId: string) {
+  const { data, error } = await supabase
+    .from("transactions")
+    .select("transaction_date")
+    .eq("user_id", userId)
+    .eq("include_in_ledger", true)
+    .eq("review_required", true)
+    .limit(1000);
+  if (error) throw new Error(error.message);
+  const byMonth = new Map<string, number>();
+  for (const row of data ?? []) {
+    const month = monthKey(row.transaction_date);
+    byMonth.set(month, (byMonth.get(month) ?? 0) + 1);
+  }
+  return { byMonth, total: data?.length ?? 0 };
+}
+
+/* 대시보드용: 달력 연도 1~12월 P&L + 실제 저축액 */
+export async function loadYearPnl(supabase: SupabaseClient, userId: string, year: number) {
+  const currentMonth = currentMonthKst();
+  const months = Array.from({ length: 12 }, (_, index) => `${year}-${String(index + 1).padStart(2, "0")}`);
+  const [pnlResult, review, saved, firstTx] = await Promise.all([
+    supabase
+      .from("v_monthly_pnl_live")
+      .select("year_month, account_code, section, cost_behavior, is_contra, signed_amount")
+      .eq("user_id", userId)
+      .gte("year_month", `${months[0]}-01`)
+      .lte("year_month", `${months[11]}-01`),
+    loadReviewByMonth(supabase, userId),
+    loadSavedByMonth(supabase, userId, months[0], months[11]),
+    supabase
+      .from("transactions")
+      .select("transaction_date")
+      .eq("user_id", userId)
+      .eq("include_in_ledger", true)
+      .order("transaction_date")
+      .limit(1)
+      .maybeSingle(),
+  ]);
+  if (pnlResult.error) throw new Error(pnlResult.error.message);
+  const firstYear = firstTx.data ? Number(String(firstTx.data.transaction_date).slice(0, 4)) : year;
+  const lastYear = Number(currentMonth.slice(0, 4));
+  return {
+    currentMonth,
+    years: Array.from({ length: lastYear - firstYear + 1 }, (_, index) => firstYear + index),
+    pnl: buildPnl((pnlResult.data ?? []) as PnlViewRow[], months, review.byMonth, currentMonth, saved),
+  };
+}
+
 export async function buildFinanceReport(supabase: SupabaseClient, userId: string): Promise<FinanceReport> {
   const currentMonth = currentMonthKst();
   const months = Array.from({ length: TREND_MONTHS }, (_, index) => addMonths(currentMonth, index - (TREND_MONTHS - 1)));
@@ -531,7 +607,8 @@ export async function buildFinanceReport(supabase: SupabaseClient, userId: strin
   const invPrincipal = investments.reduce((sum, row) => sum + row.principal, 0);
   const invValuation = investments.reduce((sum, row) => sum + row.valuation, 0);
 
-  const pnl = buildPnl((pnlResult.data ?? []) as PnlViewRow[], months, reviewByMonth, currentMonth);
+  const savedByMonth = await loadSavedByMonth(supabase, userId, months[0], months[months.length - 1]);
+  const pnl = buildPnl((pnlResult.data ?? []) as PnlViewRow[], months, reviewByMonth, currentMonth, savedByMonth);
 
   const groupAmount = (label: string) => assetGroups.find((group) => group.label === label)?.amount ?? 0;
   const liquid = snapshot?.liquidAssets ?? 0;
@@ -602,6 +679,7 @@ export async function buildFinanceReport(supabase: SupabaseClient, userId: strin
       windowReviewCount,
       savingsRate: avgRevenue > 0 ? avgNetIncome / avgRevenue : null,
       fixedCostRatio: avgRevenue > 0 ? avgFixed / avgRevenue : null,
+      monthlySaving: avgNetIncome,
       variableCostRatio: avgRevenue > 0 ? average(window.map((row) => row.opexVariable - row.opexRecovery)) / avgRevenue : null,
       emergencyFundMonths: snapshot && avgOpexNet > 0 ? snapshot.liquidAssets / avgOpexNet : null,
       debtToAsset: snapshot && snapshot.totalAssets > 0 ? snapshot.totalLiabilities / snapshot.totalAssets : null,

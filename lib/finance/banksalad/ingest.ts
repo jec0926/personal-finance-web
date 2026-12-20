@@ -451,6 +451,12 @@ export async function ingestBanksaladFile(
       throw new Error(payDoubleError.message);
     }
 
+    // 5-1. 적금·청약 계좌 입금 = 저축, 같은 날 주계좌 출금은 내 계좌 간 이체
+    const { error: savingsError } = await supabase.rpc("mark_savings_deposits", { p_user_id: userId });
+    if (savingsError) {
+      throw new Error(savingsError.message);
+    }
+
     // 6. 재무현황 스냅샷
     await saveSnapshot(supabase, userId, batchId, workbook.snapshot);
 

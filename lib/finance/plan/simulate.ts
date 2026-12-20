@@ -15,6 +15,7 @@
 
 export type KpiCode =
   | "SAVINGS_RATE"
+  | "MONTHLY_SAVING"
   | "FIXED_COST_RATIO"
   | "VARIABLE_COST_RATIO"
   | "EMERGENCY_FUND_MONTHS"
@@ -31,6 +32,7 @@ export type KpiTarget = {
 
 export const KPI_META: Record<KpiCode, { label: string; unit: "ratio" | "months" | "won"; comparison: "GTE" | "LTE"; help: string }> = {
   SAVINGS_RATE: { label: "저축률", unit: "ratio", comparison: "GTE", help: "순이익 ÷ 매출" },
+  MONTHLY_SAVING: { label: "월 저축 여력", unit: "won", comparison: "GTE", help: "순이익(매출 − 생활비 + 영업외)" },
   FIXED_COST_RATIO: { label: "고정비율", unit: "ratio", comparison: "LTE", help: "고정비 ÷ 매출" },
   VARIABLE_COST_RATIO: { label: "변동비율", unit: "ratio", comparison: "LTE", help: "변동비(환불 등 차감) ÷ 매출" },
   EMERGENCY_FUND_MONTHS: { label: "비상금", unit: "months", comparison: "GTE", help: "유동자산 ÷ 월 생활비" },
@@ -40,10 +42,11 @@ export const KPI_META: Record<KpiCode, { label: string; unit: "ratio" | "months"
 };
 
 /* 화면에서 관리하는 핵심 지표: 저축률 · 고정비율 · 변동비율 (나머지는 내부 계산용) */
-export const KPI_ORDER: KpiCode[] = ["SAVINGS_RATE", "FIXED_COST_RATIO", "VARIABLE_COST_RATIO"];
+export const KPI_ORDER: KpiCode[] = ["SAVINGS_RATE", "MONTHLY_SAVING", "FIXED_COST_RATIO", "VARIABLE_COST_RATIO"];
 
 export const DEFAULT_TARGETS: KpiTarget[] = [
-  { code: "SAVINGS_RATE", comparison: "GTE", value: 0.3, targetDate: null },
+  { code: "SAVINGS_RATE", comparison: "GTE", value: 0.58, targetDate: null },
+  { code: "MONTHLY_SAVING", comparison: "GTE", value: 2000000, targetDate: null },
   { code: "FIXED_COST_RATIO", comparison: "LTE", value: 0.5, targetDate: null },
   { code: "VARIABLE_COST_RATIO", comparison: "LTE", value: 0.4, targetDate: null },
   { code: "EMERGENCY_FUND_MONTHS", comparison: "GTE", value: 3, targetDate: null },
@@ -172,6 +175,7 @@ function obligationsInWindow(obligations: Obligation[], windowMonths: string[], 
 function kpiOf(row: Omit<SimMonth, "kpi">, kpiRevenue: number): Record<KpiCode, number | null> {
   return {
     SAVINGS_RATE: kpiRevenue > 0 ? (kpiRevenue - row.opex) / kpiRevenue : null,
+    MONTHLY_SAVING: kpiRevenue - row.opex,
     FIXED_COST_RATIO: kpiRevenue > 0 ? row.opexFixed / kpiRevenue : null,
     VARIABLE_COST_RATIO: kpiRevenue > 0 ? row.opexVariable / kpiRevenue : null,
     EMERGENCY_FUND_MONTHS: row.opex > 0 ? row.liquid / row.opex : null,
