@@ -26,6 +26,10 @@ const NAVIGATION: NavGroup[] = [
     label: "홈",
     items: [
       {
+        label: "리포트",
+        href: "/report",
+      },
+      {
         label: "대시보드",
         href: "/",
       },
@@ -170,7 +174,7 @@ export default function AppShell({
           <div className="mt-auto border-t border-gray-100 pt-5">
             <p className="px-3 text-[10px] font-semibold tracking-[0.1em] text-gray-400">WORKFLOW</p>
             <div className="mt-2 grid grid-cols-2 gap-2">
-              <Link href="/finance/upload" className="rounded-lg bg-gray-100 px-3 py-2.5 text-center text-xs font-medium text-gray-700 hover:bg-gray-200">업로드</Link>
+              <Link href="/finance/upload" className="rounded-lg bg-gray-100 px-3 py-2.5 text-center text-xs font-medium text-gray-700 hover:bg-gray-200">데이터 수집</Link>
               <Link href="/finance/review" className="rounded-lg bg-gray-100 px-3 py-2.5 text-center text-xs font-medium text-gray-700 hover:bg-gray-200">거래 검토</Link>
             </div>
           </div>
@@ -192,12 +196,16 @@ export default function AppShell({
             href="/finance/upload"
             className="rounded-lg bg-gray-950 px-3 py-2 text-xs font-semibold text-white"
           >
-            업로드
+            데이터 수집
           </Link>
         </div>
 
         <nav className="flex overflow-x-auto border-t border-gray-100 px-2 [scrollbar-width:none]">
           {[
+            {
+              label: "리포트",
+              href: "/report",
+            },
             {
               label: "홈",
               href: "/",
