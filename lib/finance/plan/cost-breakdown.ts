@@ -12,6 +12,10 @@ import { addMonths } from "./simulate";
  */
 
 const TOP_ITEMS_PER_ACCOUNT = 8;
+const ANNUAL_MONTHS = 12;
+
+/* 1년에 몇 번만 나가는 계정(자동차세·지방세 등): 3개월 평균 대신 최근 12개월 합계 ÷ 12 */
+export const ANNUALIZED_ACCOUNTS = new Set(["OPEX_TAX"]);
 
 export type CostBehavior = "FIXED" | "VARIABLE" | "RECOVERY";
 
@@ -30,6 +34,7 @@ export type CostAccount = {
   byMonth: number[];
   average: number;
   count: number;
+  annualized: boolean;
   items: CostItem[];
   otherItemCount: number;
 };
@@ -38,6 +43,34 @@ export type CostBreakdown = {
   months: string[];
   accounts: CostAccount[];
 };
+
+/* PostgREST는 한 번에 최대 1,000행만 돌려주므로 나눠서 모두 읽는다 */
+const PAGE_SIZE = 1000;
+
+async function fetchTransactions(
+  supabase: SupabaseClient,
+  userId: string,
+  accountCodes: string[],
+  fromMonth: string,
+  toMonthExclusive: string
+): Promise<TxRow[]> {
+  const rows: TxRow[] = [];
+  for (let offset = 0; ; offset += PAGE_SIZE) {
+    const { data, error } = await supabase
+      .from("transactions")
+      .select("transaction_date, pnl_account_code, counterparty, description, category_l2, amount")
+      .eq("user_id", userId)
+      .eq("include_in_ledger", true)
+      .in("pnl_account_code", accountCodes)
+      .gte("transaction_date", `${fromMonth}-01`)
+      .lt("transaction_date", `${toMonthExclusive}-01`)
+      .order("id")
+      .range(offset, offset + PAGE_SIZE - 1);
+    if (error) throw new Error(error.message);
+    rows.push(...((data ?? []) as TxRow[]));
+    if (!data || data.length < PAGE_SIZE) return rows;
+  }
+}
 
 type AccountRow = { code: string; name_ko: string; cost_behavior: string | null; is_contra: boolean | null; sort_order: number };
 type TxRow = {
@@ -52,7 +85,8 @@ type TxRow = {
 export async function buildCostBreakdown(
   supabase: SupabaseClient,
   userId: string,
-  months: string[]
+  months: string[],
+  currentMonth: string
 ): Promise<CostBreakdown> {
   if (!months.length) return { months, accounts: [] };
 
@@ -66,26 +100,24 @@ export async function buildCostBreakdown(
   const accountMeta = new Map((accountResult.data as AccountRow[]).map((row) => [row.code, row]));
 
   const sorted = [...months].sort();
-  const txResult = await supabase
-    .from("transactions")
-    .select("transaction_date, pnl_account_code, counterparty, description, category_l2, amount")
-    .eq("user_id", userId)
-    .eq("include_in_ledger", true)
-    .in("pnl_account_code", [...accountMeta.keys()])
-    .gte("transaction_date", `${sorted[0]}-01`)
-    .lt("transaction_date", `${addMonths(sorted[sorted.length - 1], 1)}-01`)
-    .limit(10000);
-  if (txResult.error) throw new Error(txResult.error.message);
+  const annualStart = addMonths(currentMonth, -(ANNUAL_MONTHS - 1));
+  const queryStart = annualStart < sorted[0] ? annualStart : sorted[0];
+  const queryEnd = currentMonth > sorted[sorted.length - 1] ? currentMonth : sorted[sorted.length - 1];
+  const txRows = await fetchTransactions(supabase, userId, [...accountMeta.keys()], queryStart, addMonths(queryEnd, 1));
 
   const monthIndex = new Map(months.map((month, index) => [month, index]));
 
-  type Acc = CostAccount & { itemMap: Map<string, CostItem> };
+  type Acc = CostAccount & { itemMap: Map<string, CostItem & { total: number }>; annualTotal: number };
   const accounts = new Map<string, Acc>();
 
-  for (const row of txResult.data as TxRow[]) {
-    const index = monthIndex.get(row.transaction_date.slice(0, 7));
+  for (const row of txRows) {
+    const month = row.transaction_date.slice(0, 7);
     const meta = accountMeta.get(row.pnl_account_code);
-    if (index === undefined || !meta) continue;
+    if (!meta) continue;
+    const annualized = ANNUALIZED_ACCOUNTS.has(meta.code);
+    const index = monthIndex.get(month);
+    // 일반 계정은 기준 기간만, 연간 환산 계정은 최근 12개월 전체를 쓴다
+    if (annualized ? month < annualStart || month > currentMonth : index === undefined) continue;
 
     const recovery = Boolean(meta.is_contra);
     // 비용은 양수로, 비용회수는 들어온 금액을 양수로
@@ -100,35 +132,40 @@ export async function buildCostBreakdown(
         byMonth: months.map(() => 0),
         average: 0,
         count: 0,
+        annualized,
+        annualTotal: 0,
         items: [],
         otherItemCount: 0,
         itemMap: new Map(),
       };
       accounts.set(meta.code, account);
     }
-    account.byMonth[index] += amount;
+    if (index !== undefined) account.byMonth[index] += amount;
+    account.annualTotal += amount;
     account.count += 1;
 
     const name = row.counterparty?.trim() || row.description?.trim() || row.category_l2 || "(이름 없음)";
     let item = account.itemMap.get(name);
     if (!item) {
-      item = { name, category: row.category_l2, byMonth: months.map(() => 0), average: 0, count: 0 };
+      item = { name, category: row.category_l2, byMonth: months.map(() => 0), average: 0, count: 0, total: 0 };
       account.itemMap.set(name, item);
     }
-    item.byMonth[index] += amount;
+    if (index !== undefined) item.byMonth[index] += amount;
+    item.total += amount;
     item.count += 1;
   }
 
   const result: CostAccount[] = [];
   for (const account of accounts.values()) {
+    const divisor = account.annualized ? ANNUAL_MONTHS : months.length;
     const items = [...account.itemMap.values()]
-      .map((item) => ({ ...item, average: item.byMonth.reduce((sum, value) => sum + value, 0) / months.length }))
+      .map(({ total, ...item }) => ({ ...item, average: total / divisor }))
       .sort((a, b) => b.average - a.average);
-    const { itemMap: _unused, ...rest } = account;
-    void _unused;
+    const { itemMap: _items, annualTotal, ...rest } = account;
+    void _items;
     result.push({
       ...rest,
-      average: account.byMonth.reduce((sum, value) => sum + value, 0) / months.length,
+      average: annualTotal / divisor,
       items: items.slice(0, TOP_ITEMS_PER_ACCOUNT),
       otherItemCount: Math.max(0, items.length - TOP_ITEMS_PER_ACCOUNT),
     });
@@ -138,4 +175,111 @@ export async function buildCostBreakdown(
   result.sort((a, b) => order(a.code) - order(b.code));
 
   return { months, accounts: result };
+}
+
+/*
+ * 수입 구성: 최근 마감 12개월의 매출(급여·상여·부업)과 영업외수익(이자·용돈·지원금 등)
+ * 비정기 수입이 얼마나, 얼마나 자주 들어왔는지 보고 시나리오의 추가 수입을 잡는 용도.
+ */
+
+export type IncomeItem = { name: string; category: string | null; total: number; count: number; lastMonth: string };
+
+export type IncomeAccount = {
+  code: string;
+  name: string;
+  section: "REVENUE" | "NON_OP_INCOME";
+  total: number;
+  average: number;
+  count: number;
+  monthsWithIncome: number;
+  items: IncomeItem[];
+};
+
+export type IncomeBreakdown = { fromMonth: string; toMonth: string; monthCount: number; accounts: IncomeAccount[] };
+
+export async function buildIncomeBreakdown(
+  supabase: SupabaseClient,
+  userId: string,
+  currentMonth: string
+): Promise<IncomeBreakdown> {
+  const fromMonth = addMonths(currentMonth, -ANNUAL_MONTHS);
+  const toMonth = addMonths(currentMonth, -1);
+
+  const accountResult = await supabase
+    .from("pnl_accounts")
+    .select("code, name_ko, section, sort_order")
+    .in("section", ["REVENUE", "NON_OP_INCOME"])
+    .order("sort_order");
+  if (accountResult.error) throw new Error(accountResult.error.message);
+  const accountMeta = new Map(
+    (accountResult.data as { code: string; name_ko: string; section: IncomeAccount["section"]; sort_order: number }[]).map(
+      (row) => [row.code, row]
+    )
+  );
+
+  const txRows = await fetchTransactions(supabase, userId, [...accountMeta.keys()], fromMonth, currentMonth);
+
+  // 실제로 데이터가 있는 달 수로 나눈다 (수집 시작 전 달은 0으로 치지 않음)
+  type Acc = IncomeAccount & { months: Set<string>; itemMap: Map<string, IncomeItem> };
+  const accounts = new Map<string, Acc>();
+
+  for (const row of txRows) {
+    const meta = accountMeta.get(row.pnl_account_code);
+    if (!meta) continue;
+    const month = row.transaction_date.slice(0, 7);
+    const amount = Number(row.amount);
+
+    let account = accounts.get(meta.code);
+    if (!account) {
+      account = {
+        code: meta.code,
+        name: meta.name_ko,
+        section: meta.section,
+        total: 0,
+        average: 0,
+        count: 0,
+        monthsWithIncome: 0,
+        items: [],
+        months: new Set(),
+        itemMap: new Map(),
+      };
+      accounts.set(meta.code, account);
+    }
+    account.total += amount;
+    account.count += 1;
+    account.months.add(month);
+
+    const name = row.counterparty?.trim() || row.description?.trim() || row.category_l2 || "(이름 없음)";
+    const item = account.itemMap.get(name) ?? { name, category: row.category_l2, total: 0, count: 0, lastMonth: month };
+    item.total += amount;
+    item.count += 1;
+    if (month > item.lastMonth) item.lastMonth = month;
+    account.itemMap.set(name, item);
+  }
+
+  const dataMonths = await supabase
+    .from("transactions")
+    .select("transaction_date")
+    .eq("user_id", userId)
+    .eq("include_in_ledger", true)
+    .gte("transaction_date", `${fromMonth}-01`)
+    .order("transaction_date")
+    .limit(1);
+  const firstMonth = dataMonths.data?.[0]?.transaction_date?.slice(0, 7) ?? fromMonth;
+  const start = firstMonth > fromMonth ? firstMonth : fromMonth;
+  const [sy, sm] = start.split("-").map(Number);
+  const [ty, tm] = toMonth.split("-").map(Number);
+  const monthCount = Math.max(1, (ty - sy) * 12 + (tm - sm) + 1);
+
+  const order = (code: string) => accountMeta.get(code)?.sort_order ?? 9999;
+  const result = [...accounts.values()]
+    .map(({ months, itemMap, ...rest }) => ({
+      ...rest,
+      average: rest.total / monthCount,
+      monthsWithIncome: months.size,
+      items: [...itemMap.values()].sort((a, b) => b.total - a.total).slice(0, TOP_ITEMS_PER_ACCOUNT),
+    }))
+    .sort((a, b) => order(a.code) - order(b.code));
+
+  return { fromMonth: start, toMonth, monthCount, accounts: result };
 }

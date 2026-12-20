@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { CostBreakdownPanel, type CostBreakdownData } from "@/components/plan/cost-breakdown-panel";
+import { IncomeBreakdownPanel, type IncomeBreakdownData } from "@/components/plan/income-breakdown-panel";
 import { ProjectionChart, SCENARIO_COLORS } from "@/components/plan/projection-chart";
 import { EmptyState, PageHeader, StatusBadge } from "@/components/ui/finance-ui";
 import {
@@ -46,6 +47,7 @@ type ApiData = {
   current: Record<KpiCode, number | null>;
   targets: KpiTarget[];
   costBreakdown: CostBreakdownData;
+  incomeBreakdown: IncomeBreakdownData;
   avgNonOpNet: number;
   obligations: SavedObligation[];
   scenarios: Scenario[];
@@ -56,7 +58,9 @@ const PARAM_FIELDS: { key: keyof ScenarioParams; label: string; unit: string; st
   { key: "salaryGrowthPct", label: "연봉 인상률", unit: "%/년", step: 0.5 },
   { key: "livingCostChangePct", label: "생활비(변동비) 조정", unit: "%", step: 1 },
   { key: "inflationPct", label: "물가상승률", unit: "%/년", step: 0.5 },
-  { key: "extraIncomeMonthly", label: "추가 월수입", unit: "원", step: 10000 },
+  { key: "extraIncomeMonthly", label: "추가 월수입(멘토링·부업)", unit: "원", step: 10000 },
+  { key: "bonusAnnual", label: "연간 성과급·상여", unit: "원", step: 100000 },
+  { key: "bonusMonth", label: "성과급 지급 월", unit: "월", step: 1 },
   { key: "allocSavingsPct", label: "여유자금 → 저축", unit: "%", step: 5 },
   { key: "allocInvestPct", label: "여유자금 → 투자", unit: "%", step: 5 },
   { key: "allocPrepayPct", label: "여유자금 → 대출 조기상환", unit: "%", step: 5 },
@@ -280,7 +284,31 @@ export default function SimulationPage() {
 
   const baseline = data.baseline;
   const chartTarget = targets.find((row) => row.code === chartKpi) ?? null;
-  const summaryRows = (results[summaryScenario] ?? []).filter((row) => row.month.endsWith("-12"));
+  // 연도별 합계(흐름)와 연말 잔액(저량)
+  const summaryRows = Object.values(
+    (results[summaryScenario] ?? []).reduce<Record<string, {
+      year: string; months: number; revenue: number; salary: number; otherRevenue: number; financialIncome: number;
+      opex: number; obligations: number; liquid: number; savingsInvest: number; debt: number; financialNetWorth: number;
+    }>>((acc, row) => {
+      const year = row.month.slice(0, 4);
+      const entry = (acc[year] ??= {
+        year, months: 0, revenue: 0, salary: 0, otherRevenue: 0, financialIncome: 0,
+        opex: 0, obligations: 0, liquid: 0, savingsInvest: 0, debt: 0, financialNetWorth: 0,
+      });
+      entry.months += 1;
+      entry.revenue += row.revenue;
+      entry.salary += row.salary;
+      entry.otherRevenue += row.otherRevenue;
+      entry.financialIncome += row.financialIncome;
+      entry.opex += row.opex;
+      entry.obligations += row.obligations;
+      entry.liquid = row.liquid;
+      entry.savingsInvest = row.savings + row.invest;
+      entry.debt = row.debt;
+      entry.financialNetWorth = row.financialNetWorth;
+      return acc;
+    }, {})
+  );
   const formatChart = (value: number) => formatKpi(chartKpi, value);
 
   return (
@@ -324,6 +352,15 @@ export default function SimulationPage() {
               <p className="mt-1 text-base font-semibold tabular-nums text-gray-950">{won(item.value)}</p>
             </div>
           ))}
+        </section>
+
+        {/* 수입 구성: 급여 외 성과급·금융소득·멘토링 등 */}
+        <section className="finance-panel rounded-xl p-6">
+          <h2 className="finance-section-title">수입 구성</h2>
+          <p className="mt-1 mb-4 text-xs text-gray-500">
+            급여 외에 성과급·금융소득·멘토링 같은 수입이 얼마나 자주 들어왔는지 보여줍니다. 행을 누르면 입금처가 펼쳐집니다.
+          </p>
+          <IncomeBreakdownPanel income={data.incomeBreakdown} />
         </section>
 
         {/* 고정비·변동비 세부 구성 + 목표 → 금액 한도 */}
@@ -642,7 +679,7 @@ export default function SimulationPage() {
         {/* 연도별 요약 (차트의 표 보기) */}
         <section className="finance-panel rounded-xl p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="finance-section-title">연도별 요약 (12월 기준)</h2>
+            <h2 className="finance-section-title">연도별 요약 (수입·지출은 연간 합계, 잔액은 연말 기준)</h2>
             <select className="finance-control" value={summaryScenario} onChange={(event) => setSummaryScenario(Number(event.target.value))}>
               {scenarios.map((scenario, index) => (
                 <option key={index} value={index}>{scenario.name}</option>
@@ -654,8 +691,10 @@ export default function SimulationPage() {
               <thead className="text-xs text-gray-500">
                 <tr className="border-b border-gray-200">
                   <th className="py-2 pr-3 text-left font-medium">연도</th>
-                  <th className="py-2 pr-3 font-medium">월 매출</th>
-                  <th className="py-2 pr-3 font-medium">월 생활비</th>
+                  <th className="py-2 pr-3 font-medium">급여</th>
+                  <th className="py-2 pr-3 font-medium">성과급·추가 매출</th>
+                  <th className="py-2 pr-3 font-medium">금융소득</th>
+                  <th className="py-2 pr-3 font-medium">생활비</th>
                   <th className="py-2 pr-3 font-medium">할부·정기</th>
                   <th className="py-2 pr-3 font-medium">저축률</th>
                   <th className="py-2 pr-3 font-medium">유동자산</th>
@@ -666,14 +705,19 @@ export default function SimulationPage() {
               </thead>
               <tbody>
                 {summaryRows.map((row) => (
-                  <tr key={row.month} className="border-b border-gray-100">
-                    <td className="py-2 pr-3 text-left">{row.month.slice(0, 4)}</td>
-                    <td className="py-2 pr-3">{won(row.revenue)}</td>
+                  <tr key={row.year} className="border-b border-gray-100">
+                    <td className="py-2 pr-3 text-left">
+                      {row.year}
+                      {row.months < 12 && <span className="ml-1 text-xs text-gray-400">({row.months}개월)</span>}
+                    </td>
+                    <td className="py-2 pr-3">{won(row.salary)}</td>
+                    <td className="py-2 pr-3">{won(row.otherRevenue)}</td>
+                    <td className="py-2 pr-3">{won(row.financialIncome)}</td>
                     <td className="py-2 pr-3">{won(row.opex)}</td>
                     <td className="py-2 pr-3">{won(row.obligations)}</td>
-                    <td className="py-2 pr-3">{formatKpi("SAVINGS_RATE", row.kpi.SAVINGS_RATE)}</td>
+                    <td className="py-2 pr-3">{row.revenue > 0 ? `${(((row.revenue - row.opex) / row.revenue) * 100).toFixed(1)}%` : "-"}</td>
                     <td className="py-2 pr-3">{won(row.liquid)}</td>
-                    <td className="py-2 pr-3">{won(row.savings + row.invest)}</td>
+                    <td className="py-2 pr-3">{won(row.savingsInvest)}</td>
                     <td className="py-2 pr-3">{won(row.debt)}</td>
                     <td className={`py-2 font-semibold ${row.financialNetWorth < 0 ? "text-red-600" : "text-gray-950"}`}>
                       {won(row.financialNetWorth)}

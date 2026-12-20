@@ -2,6 +2,7 @@ import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { ANNUALIZED_ACCOUNTS } from "../plan/cost-breakdown";
 import { type KpiCode, type KpiTarget, mergeTargets } from "../plan/simulate";
 
 /*
@@ -548,9 +549,22 @@ export async function buildFinanceReport(supabase: SupabaseClient, userId: strin
   const closedMonths = pnl.filter((row) => row.month < currentMonth && row.revenue > 0);
   const window = closedMonths.slice(-KPI_WINDOW_MONTHS);
   const avgRevenue = average(window.map((row) => row.revenue));
-  const avgOpexNet = average(window.map((row) => row.opexNet));
-  const avgNetIncome = average(window.map((row) => row.netIncome));
-  const avgFixed = average(window.map((row) => row.opexFixed));
+
+  // 세금처럼 1년에 몇 번만 나가는 계정은 3개월 평균 대신 최근 12개월 합계 ÷ 12
+  const pnlRows = (pnlResult.data ?? []) as PnlViewRow[];
+  const windowSet = new Set(window.map((row) => row.month));
+  const annualizedRows = pnlRows.filter((row) => ANNUALIZED_ACCOUNTS.has(row.account_code));
+  const annualAvg = -annualizedRows.reduce((sum, row) => sum + Number(row.signed_amount), 0) / TREND_MONTHS;
+  const windowAnnualizedAvg = window.length
+    ? -annualizedRows
+        .filter((row) => windowSet.has(monthKey(row.year_month)))
+        .reduce((sum, row) => sum + Number(row.signed_amount), 0) / window.length
+    : 0;
+  const annualizedDelta = window.length ? annualAvg - windowAnnualizedAvg : 0;
+
+  const avgOpexNet = average(window.map((row) => row.opexNet)) + annualizedDelta;
+  const avgNetIncome = average(window.map((row) => row.netIncome)) - annualizedDelta;
+  const avgFixed = average(window.map((row) => row.opexFixed)) + annualizedDelta;
   const windowReviewCount = window.reduce((sum, row) => sum + row.reviewCount, 0);
 
   const base = {

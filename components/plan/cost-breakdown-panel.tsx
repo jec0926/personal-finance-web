@@ -12,6 +12,7 @@ type CostAccount = {
   byMonth: number[];
   average: number;
   count: number;
+  annualized?: boolean;
   items: CostItem[];
   otherItemCount: number;
 };
@@ -20,8 +21,8 @@ export type CostBreakdownData = { months: string[]; accounts: CostAccount[] };
 type ObligationLike = { name: string; counterparty: string | null; endMonth: string | null; monthlyAmount: number };
 
 const GROUPS: { behavior: CostAccount["behavior"]; title: string; note: string }[] = [
-  { behavior: "FIXED", title: "고정비", note: "매달 비슷하게 나가는 비용 · 고정비율 KPI의 분자" },
-  { behavior: "VARIABLE", title: "변동비", note: "쓰는 만큼 달라지는 비용 · 시나리오 '생활비 조정'이 적용되는 대상" },
+  { behavior: "FIXED", title: "고정비", note: "생활에 꼭 필요한 비용(주거·공과금·세금·통신·보험·교통·자동차) · 고정비율 KPI의 분자" },
+  { behavior: "VARIABLE", title: "변동비", note: "줄이거나 끊을 수 있는 비용(구독 포함) · 시나리오 '생활비 조정' 대상" },
   { behavior: "RECOVERY", title: "비용회수 (변동비에서 차감)", note: "더치페이·환불 등 돌려받은 돈" },
 ];
 
@@ -185,6 +186,11 @@ export function CostBreakdownPanel({
                             <span className="mr-1 inline-block w-3 text-gray-400">{expanded ? "▾" : "▸"}</span>
                             {account.name}
                             <span className="ml-1 text-xs text-gray-400">{account.count}건</span>
+                            {account.annualized && (
+                              <span className="ml-2 rounded bg-gray-100 px-1.5 py-0.5 text-xs text-gray-600">
+                                최근 12개월 ÷ 12
+                              </span>
+                            )}
                           </td>
                           {account.byMonth.map((value, index) => (
                             <td key={index} className="py-2 text-right tabular-nums text-gray-700">
@@ -256,7 +262,7 @@ export function CostBreakdownPanel({
         </table>
       </div>
       <p className="text-xs text-gray-500">
-        행을 누르면 거래처별 금액이 펼쳐집니다. 분류가 틀린 항목은 거래 검토에서 고치면 이 표와 시뮬레이션에 바로 반영됩니다.
+        행을 누르면 거래처별 금액이 펼쳐집니다. 자동차세·지방세처럼 1년에 몇 번만 내는 세금은 최근 12개월 합계를 12로 나눠 월평균에 넣었습니다(월별 칸에는 실제 낸 달만 표시). 분류가 틀린 항목은 거래 검토에서 고치면 이 표와 시뮬레이션에 바로 반영됩니다.
       </p>
     </div>
   );

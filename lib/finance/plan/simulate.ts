@@ -88,7 +88,9 @@ export type ScenarioParams = {
   salaryGrowthPct: number;
   livingCostChangePct: number;
   inflationPct: number;
-  extraIncomeMonthly: number;
+  extraIncomeMonthly: number; // 멘토링·부업 등 매달 평균적으로 들어오는 추가 매출
+  bonusAnnual: number; // 연간 성과급·상여 (지급 월에 한 번)
+  bonusMonth: number; // 1~12
   allocSavingsPct: number;
   allocInvestPct: number;
   allocPrepayPct: number;
@@ -102,6 +104,8 @@ export const DEFAULT_PARAMS: ScenarioParams = {
   livingCostChangePct: 0,
   inflationPct: 2,
   extraIncomeMonthly: 0,
+  bonusAnnual: 0,
+  bonusMonth: 1,
   allocSavingsPct: 50,
   allocInvestPct: 50,
   allocPrepayPct: 0,
@@ -118,7 +122,10 @@ export const PRESET_SCENARIOS: { name: string; params: ScenarioParams }[] = [
 
 export type SimMonth = {
   month: string;
-  revenue: number;
+  revenue: number; // 급여 + 추가 매출 + (지급 월이면) 성과급
+  salary: number;
+  otherRevenue: number;
+  financialIncome: number; // 저축 이자 + 투자 수익 (자산에 쌓임)
   opexFixed: number;
   opexVariable: number;
   obligations: number;
@@ -164,10 +171,11 @@ function obligationsInWindow(obligations: Obligation[], windowMonths: string[], 
   return total / windowMonths.length;
 }
 
-function kpiOf(row: Omit<SimMonth, "kpi">): Record<KpiCode, number | null> {
+/* 비율 KPI는 성과급을 12개월로 나눈 월평균 매출 기준 (지급 월에만 튀지 않도록) */
+function kpiOf(row: Omit<SimMonth, "kpi">, kpiRevenue: number): Record<KpiCode, number | null> {
   return {
-    SAVINGS_RATE: row.revenue > 0 ? row.netIncome / row.revenue : null,
-    FIXED_COST_RATIO: row.revenue > 0 ? row.opexFixed / row.revenue : null,
+    SAVINGS_RATE: kpiRevenue > 0 ? (kpiRevenue - row.opex) / kpiRevenue : null,
+    FIXED_COST_RATIO: kpiRevenue > 0 ? row.opexFixed / kpiRevenue : null,
     EMERGENCY_FUND_MONTHS: row.opex > 0 ? row.liquid / row.opex : null,
     DEBT_TO_ASSET: row.totalAssets > 0 ? row.debt / row.totalAssets : null,
     FINANCIAL_NET_WORTH: row.financialNetWorth,
@@ -188,7 +196,7 @@ export function simulate(
   const baseFixed = Math.max(0, baseline.opexFixed - obligationsInWindow(obligations, baseline.windowMonths, true));
   const baseVariable = Math.max(0, baseline.opexVariable - obligationsInWindow(obligations, baseline.windowMonths, false));
 
-  let revenue = baseline.revenue;
+  let salary = baseline.revenue;
   let liquid = baseline.liquid;
   let savings = baseline.savings + baseline.otherAssets;
   let invest = baseline.invest;
@@ -207,7 +215,7 @@ export function simulate(
     const month = addMonths(baseline.startMonth, index);
 
     if (index > 0 && month.endsWith("-01")) {
-      revenue *= 1 + params.salaryGrowthPct / 100;
+      salary *= 1 + params.salaryGrowthPct / 100;
     }
 
     const priceFactor = Math.pow(1 + params.inflationPct / 100, index / 12);
@@ -222,7 +230,11 @@ export function simulate(
     const opexVariable =
       baseVariable * priceFactor * (1 + params.livingCostChangePct / 100) + variableObligations;
     const opex = opexFixed + opexVariable;
-    const netIncome = revenue + params.extraIncomeMonthly - opex;
+    const bonus = Number(month.slice(5)) === Math.round(params.bonusMonth) ? params.bonusAnnual : 0;
+    const otherRevenue = params.extraIncomeMonthly + bonus;
+    const revenue = salary + otherRevenue;
+    const kpiRevenue = salary + params.extraIncomeMonthly + params.bonusAnnual / 12;
+    const netIncome = revenue - opex;
 
     // 이자 → 정해진 상환
     const interest = (debt * baseline.debtRate) / 100 / 12;
@@ -248,8 +260,10 @@ export function simulate(
       liquid += surplus;
     }
 
-    savings *= 1 + params.savingsReturnPct / 100 / 12;
-    invest *= 1 + params.investReturnPct / 100 / 12;
+    const savingsGain = savings * (params.savingsReturnPct / 100 / 12);
+    const investGain = invest * (params.investReturnPct / 100 / 12);
+    savings += savingsGain;
+    invest += investGain;
     movable *= 1 - params.movableDepreciationPct / 100 / 12;
 
     const totalAssets = liquid + savings + invest + movable;
@@ -257,6 +271,9 @@ export function simulate(
     const row = {
       month,
       revenue,
+      salary,
+      otherRevenue,
+      financialIncome: savingsGain + investGain,
       opexFixed,
       opexVariable,
       obligations: fixedObligations + variableObligations,
@@ -272,7 +289,7 @@ export function simulate(
       netWorth: financialNetWorth + movable,
       financialNetWorth,
     };
-    rows.push({ ...row, kpi: kpiOf(row) });
+    rows.push({ ...row, kpi: kpiOf(row, kpiRevenue) });
   }
 
   return rows;
