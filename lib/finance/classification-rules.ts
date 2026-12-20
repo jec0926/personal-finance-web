@@ -48,7 +48,33 @@ export type StoredClassificationRule = {
   priority: number;
 
   is_active: boolean;
+
+  /*
+   * IN: 입금만, OUT: 출금만, null: 모두.
+   * 같은 상대방이라도 받은 돈과 보낸 돈의 의미가 다를 때 쓴다.
+   */
+  amount_direction?: AmountDirection | null;
 };
+
+export type AmountDirection =
+  | "IN"
+  | "OUT";
+
+export function amountDirectionOf(
+  amount: number | string | null | undefined
+): AmountDirection | null {
+  const value = Number(amount ?? 0);
+  if (value > 0) return "IN";
+  if (value < 0) return "OUT";
+  return null;
+}
+
+export function matchesAmountDirection(
+  direction: AmountDirection | null | undefined,
+  amount: number | string | null | undefined
+) {
+  return !direction || amountDirectionOf(amount) === direction;
+}
 
 export type RuleApplicationResult = {
   transaction:
@@ -92,6 +118,15 @@ function matchesRule(
   if (
     transaction.sourceType !==
     rule.source_type
+  ) {
+    return false;
+  }
+
+  if (
+    !matchesAmountDirection(
+      rule.amount_direction,
+      transaction.amount
+    )
   ) {
     return false;
   }

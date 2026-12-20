@@ -32,7 +32,9 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       // OAuth 자체 경로와 로그인 페이지는 항상 접근 허용
       if (
         pathname === "/login" ||
-        pathname.startsWith("/api/auth")
+        pathname.startsWith("/api/auth") ||
+        // Vercel Cron: 세션 대신 route 안에서 CRON_SECRET을 확인한다
+        pathname.startsWith("/api/cron/")
       ) {
         return true;
       }

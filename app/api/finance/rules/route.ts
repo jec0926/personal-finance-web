@@ -26,7 +26,7 @@ export async function GET(request: NextRequest) {
   const userId = await currentUserId();
   if (!userId) return NextResponse.json({ success: false, error: "로그인이 필요합니다." }, { status: 401 });
   const search = request.nextUrl.searchParams.get("search")?.trim();
-  let query = supabaseAdmin.from("classification_rules").select("id,source_type,match_field,match_operator,match_value,match_value_normalized,transaction_type,category_l1,category_l2,fixed_variable,essential_optional,priority,is_active,created_at,updated_at")
+  let query = supabaseAdmin.from("classification_rules").select("id,source_type,match_field,match_operator,match_value,match_value_normalized,amount_direction,transaction_type,category_l1,category_l2,fixed_variable,essential_optional,priority,is_active,created_at,updated_at")
     .eq("user_id", userId);
   if (search) query = query.ilike("match_value", `%${search.replaceAll("%", "\\%").replaceAll("_", "\\_")}%`);
   const { data, error } = await query.order("is_active", { ascending: false }).order("priority").order("updated_at", { ascending: false });

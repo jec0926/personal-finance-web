@@ -9,6 +9,11 @@ import {
   NextResponse,
 } from "next/server";
 
+import {
+  type AmountDirection,
+  matchesAmountDirection,
+} from "@/lib/finance/classification-rules";
+
 type MatchField =
   | "COUNTERPARTY"
   | "DESCRIPTION";
@@ -52,10 +57,14 @@ type ClassificationRule = {
   priority: number;
 
   is_active: boolean;
+
+  amount_direction?: AmountDirection | null;
 };
 
 type MatchableTransaction = {
   id: string;
+
+  amount?: number | string | null;
 
   source_type:
     | "BANK"
@@ -179,6 +188,10 @@ function matchesRule(
   rule:
     ClassificationRule
 ) {
+  if (!matchesAmountDirection(rule.amount_direction, transaction.amount)) {
+    return false;
+  }
+
   if (
     transaction.source_type !==
     rule.source_type
@@ -480,6 +493,7 @@ export async function GET(
         match_operator,
         match_value,
         match_value_normalized,
+        amount_direction,
         transaction_type,
         category_l1,
         category_l2,

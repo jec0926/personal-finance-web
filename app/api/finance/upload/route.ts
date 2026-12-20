@@ -103,6 +103,7 @@ async function loadClassificationRules(
         match_operator,
         match_value,
         match_value_normalized,
+        amount_direction,
         transaction_type,
         category_l1,
         category_l2,

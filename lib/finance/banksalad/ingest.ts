@@ -190,7 +190,7 @@ async function loadRules(supabase: SupabaseClient, userId: string) {
     supabase
       .from("classification_rules")
       .select(
-        "id, source_type, match_field, match_operator, match_value, match_value_normalized, transaction_type, category_l1, category_l2, fixed_variable, essential_optional, priority, is_active"
+        "id, source_type, match_field, match_operator, match_value, match_value_normalized, amount_direction, transaction_type, category_l1, category_l2, fixed_variable, essential_optional, priority, is_active"
       )
       .eq("user_id", userId)
       .eq("is_active", true)

@@ -9,6 +9,11 @@ import {
   NextResponse,
 } from "next/server";
 
+import {
+  amountDirectionOf,
+  matchesAmountDirection,
+} from "@/lib/finance/classification-rules";
+
 type MatchField =
   | "COUNTERPARTY"
   | "DESCRIPTION";
@@ -19,6 +24,8 @@ type MatchOperator =
 
 type ReviewTransaction = {
   id: string;
+
+  amount?: number | string | null;
 
   transaction_id:
     string;
@@ -553,6 +560,7 @@ export async function POST(
         id,
         transaction_id,
         source_type,
+        amount,
         counterparty,
         description,
         transaction_type,
@@ -793,6 +801,13 @@ export async function POST(
   }
 
   /*
+   * 규칙은 선택한 거래와 같은 방향(입금/출금)에만 적용한다.
+   * 예: 가족에게 받은 돈은 수입, 보낸 돈은 지출.
+   */
+  const ruleDirection =
+    amountDirectionOf(selected.amount);
+
+  /*
    * =========================================================
    * FUTURE Rule 저장
    * =========================================================
@@ -835,6 +850,9 @@ export async function POST(
           match_value_normalized:
             normalizedMatchValue,
 
+          amount_direction:
+            ruleDirection,
+
           transaction_type:
             transactionType,
 
@@ -862,7 +880,7 @@ export async function POST(
         },
         {
           onConflict:
-            "user_id,source_type,match_field,match_operator,match_value_normalized",
+            "user_id,source_type,match_field,match_operator,match_value_normalized,amount_direction",
         }
       )
       .select("id")
@@ -957,6 +975,7 @@ export async function POST(
         id,
         transaction_id,
         source_type,
+        amount,
         counterparty,
         description,
         transaction_type,
@@ -1036,6 +1055,10 @@ export async function POST(
           transaction.transaction_type ===
           "REFUND"
         ) {
+          return false;
+        }
+
+        if (!matchesAmountDirection(ruleDirection, transaction.amount)) {
           return false;
         }
 
