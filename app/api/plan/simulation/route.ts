@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { getOrCreateAppUser } from "@/lib/auth/app-user";
+import { buildCostBreakdown } from "@/lib/finance/plan/cost-breakdown";
 import { findInstallmentCandidates } from "@/lib/finance/plan/installments";
 import {
   addMonths,
@@ -31,7 +32,7 @@ export async function GET() {
   try {
     const report = await buildFinanceReport(supabaseAdmin, user.id);
 
-    const [obligationResult, scenarioResult, candidates] = await Promise.all([
+    const [obligationResult, scenarioResult, candidates, costBreakdown] = await Promise.all([
       supabaseAdmin
         .from("plan_obligations")
         .select("id, name, kind, monthly_amount, start_month, end_month, counterparty, is_active, note")
@@ -43,6 +44,7 @@ export async function GET() {
         .eq("user_id", user.id)
         .order("sort_order"),
       findInstallmentCandidates(supabaseAdmin, user.id, report.currentMonth),
+      buildCostBreakdown(supabaseAdmin, user.id, report.kpiWindow),
     ]);
 
     if (obligationResult.error) throw new Error(obligationResult.error.message);
@@ -103,6 +105,9 @@ export async function GET() {
         NET_WORTH: report.snapshot?.netWorth ?? null,
       },
       targets: report.targets,
+      costBreakdown,
+      // 영업외 손익 월평균(순이익 − 영업이익): 저축률 목표를 지출 한도로 바꿀 때 사용
+      avgNonOpNet: report.kpi.avgNetIncome - (report.kpi.avgRevenue - report.kpi.avgOpexNet),
       obligations,
       scenarios,
       installmentCandidates: candidates.filter(

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { CostBreakdownPanel, type CostBreakdownData } from "@/components/plan/cost-breakdown-panel";
 import { ProjectionChart, SCENARIO_COLORS } from "@/components/plan/projection-chart";
 import { EmptyState, PageHeader, StatusBadge } from "@/components/ui/finance-ui";
 import {
@@ -44,6 +45,8 @@ type ApiData = {
   baseline: Baseline | null;
   current: Record<KpiCode, number | null>;
   targets: KpiTarget[];
+  costBreakdown: CostBreakdownData;
+  avgNonOpNet: number;
   obligations: SavedObligation[];
   scenarios: Scenario[];
   installmentCandidates: Candidate[];
@@ -321,6 +324,23 @@ export default function SimulationPage() {
               <p className="mt-1 text-base font-semibold tabular-nums text-gray-950">{won(item.value)}</p>
             </div>
           ))}
+        </section>
+
+        {/* 고정비·변동비 세부 구성 + 목표 → 금액 한도 */}
+        <section className="finance-panel rounded-xl p-6">
+          <h2 className="finance-section-title">비용 구성과 목표 한도</h2>
+          <p className="mt-1 mb-4 text-xs text-gray-500">
+            위 고정비·변동비가 어떤 항목으로 이뤄졌는지 {baseline.windowMonths.map((month) => `${Number(month.slice(5))}월`).join("·")} 실적으로 보여줍니다.
+            아래 목표값을 바꾸면 한도 금액도 함께 바뀝니다.
+          </p>
+          <CostBreakdownPanel
+            breakdown={data.costBreakdown}
+            revenue={baseline.revenue}
+            avgNonOpNet={data.avgNonOpNet}
+            liquid={baseline.liquid}
+            targets={targets}
+            obligations={obligations}
+          />
         </section>
 
         {/* 목표 KPI × 시나리오 도달 시점 */}
