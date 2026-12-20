@@ -178,7 +178,7 @@ export async function buildCostBreakdown(
 }
 
 /*
- * 수입 구성: 최근 마감 12개월의 매출(급여·상여·부업)과 영업외수익(이자·용돈·지원금 등)
+ * 수입 구성: 이번 달을 포함한 최근 12개월의 매출(급여·상여·부업)과 영업외수익(이자·용돈·지원금 등)
  * 비정기 수입이 얼마나, 얼마나 자주 들어왔는지 보고 시나리오의 추가 수입을 잡는 용도.
  */
 
@@ -202,8 +202,9 @@ export async function buildIncomeBreakdown(
   userId: string,
   currentMonth: string
 ): Promise<IncomeBreakdown> {
-  const fromMonth = addMonths(currentMonth, -ANNUAL_MONTHS);
-  const toMonth = addMonths(currentMonth, -1);
+  // 비정기 수입은 들어온 즉시 보이도록 진행 중인 이번 달까지 포함
+  const fromMonth = addMonths(currentMonth, -(ANNUAL_MONTHS - 1));
+  const toMonth = currentMonth;
 
   const accountResult = await supabase
     .from("pnl_accounts")
@@ -217,7 +218,7 @@ export async function buildIncomeBreakdown(
     )
   );
 
-  const txRows = await fetchTransactions(supabase, userId, [...accountMeta.keys()], fromMonth, currentMonth);
+  const txRows = await fetchTransactions(supabase, userId, [...accountMeta.keys()], fromMonth, addMonths(currentMonth, 1));
 
   // 실제로 데이터가 있는 달 수로 나눈다 (수집 시작 전 달은 0으로 치지 않음)
   type Acc = IncomeAccount & { months: Set<string>; itemMap: Map<string, IncomeItem> };

@@ -112,7 +112,7 @@ export function IncomeBreakdownPanel({ income }: { income: IncomeBreakdownData }
         </table>
       </div>
       <p className="text-xs text-gray-500">
-        {monthLabel(income.fromMonth)}~{monthLabel(income.toMonth)} 실적입니다. 성과급·멘토링처럼 앞으로도 기대되는 수입은 아래 시나리오 가정의
+        {monthLabel(income.fromMonth)}~{monthLabel(income.toMonth)}(이번 달 포함) 실적입니다. 성과급·멘토링처럼 앞으로도 기대되는 수입은 아래 시나리오 가정의
         &lsquo;연간 성과급&rsquo;·&lsquo;추가 월수입&rsquo;에 넣으면 매출과 저축률에 반영됩니다. 용돈·실업급여 같은 일회성 수입은 넣지 않는 것을
         권합니다. 상여·멘토링 입금이 다른 항목으로 잡혀 있다면 거래 검토에서 &lsquo;상여·성과급&rsquo;/&lsquo;부업&rsquo;으로 바꿔 주세요.
       </p>
