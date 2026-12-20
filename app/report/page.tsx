@@ -5,7 +5,7 @@ import { AiCommentPanel } from "@/components/report/ai-comment-panel";
 import { PnlChart } from "@/components/report/pnl-chart";
 import { EmptyState, MoneyValue, PageHeader, StatusBadge } from "@/components/ui/finance-ui";
 import { getOrCreateAppUser } from "@/lib/auth/app-user";
-import { formatKpi, type KpiCode, KPI_META, meetsTarget } from "@/lib/finance/plan/simulate";
+import { formatKpi, type KpiCode, KPI_META, KPI_ORDER, meetsTarget } from "@/lib/finance/plan/simulate";
 import { getLatestComment, isAiConfigured } from "@/lib/finance/report/ai-comment";
 import { buildFinanceReport, type PnlMonth, type Recommendation } from "@/lib/finance/report/build-report";
 import { supabaseAdmin } from "@/lib/supabase/admin";
@@ -92,6 +92,7 @@ export default async function ReportPage() {
   const kpiValues: Partial<Record<KpiCode, number | null>> = {
     SAVINGS_RATE: kpi.savingsRate,
     FIXED_COST_RATIO: kpi.fixedCostRatio,
+    VARIABLE_COST_RATIO: kpi.variableCostRatio,
     EMERGENCY_FUND_MONTHS: kpi.emergencyFundMonths,
     DEBT_TO_ASSET: kpi.debtToAsset,
     FINANCIAL_NET_WORTH: snapshot.financialNetWorth,
@@ -181,7 +182,7 @@ export default async function ReportPage() {
             </Link>
           </div>
           <div className="mt-3 grid grid-cols-2 gap-4 lg:grid-cols-3">
-            {report.targets.map((target) => {
+            {report.targets.filter((target) => KPI_ORDER.includes(target.code)).map((target) => {
               const value = kpiValues[target.code] ?? null;
               return (
                 <KpiTile

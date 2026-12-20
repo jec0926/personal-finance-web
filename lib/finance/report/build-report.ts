@@ -115,6 +115,7 @@ export type FinanceReport = {
     windowReviewCount: number;
     savingsRate: number | null;
     fixedCostRatio: number | null;
+    variableCostRatio: number | null;
     emergencyFundMonths: number | null;
     debtToAsset: number | null;
   };
@@ -601,6 +602,7 @@ export async function buildFinanceReport(supabase: SupabaseClient, userId: strin
       windowReviewCount,
       savingsRate: avgRevenue > 0 ? avgNetIncome / avgRevenue : null,
       fixedCostRatio: avgRevenue > 0 ? avgFixed / avgRevenue : null,
+      variableCostRatio: avgRevenue > 0 ? average(window.map((row) => row.opexVariable - row.opexRecovery)) / avgRevenue : null,
       emergencyFundMonths: snapshot && avgOpexNet > 0 ? snapshot.liquidAssets / avgOpexNet : null,
       debtToAsset: snapshot && snapshot.totalAssets > 0 ? snapshot.totalLiabilities / snapshot.totalAssets : null,
     },

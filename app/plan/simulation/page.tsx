@@ -114,7 +114,7 @@ export default function SimulationPage() {
   const [data, setData] = useState<ApiData | null>(null);
   const [targets, setTargets] = useState<KpiTarget[]>([]);
   const [scenarios, setScenarios] = useState<Scenario[]>([]);
-  const [chartKpi, setChartKpi] = useState<KpiCode>("FINANCIAL_NET_WORTH");
+  const [chartKpi, setChartKpi] = useState<KpiCode>("SAVINGS_RATE");
   const [summaryScenario, setSummaryScenario] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -374,7 +374,6 @@ export default function SimulationPage() {
             breakdown={data.costBreakdown}
             revenue={baseline.revenue}
             avgNonOpNet={data.avgNonOpNet}
-            liquid={baseline.liquid}
             targets={targets}
             obligations={obligations}
           />

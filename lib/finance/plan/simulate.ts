@@ -16,6 +16,7 @@
 export type KpiCode =
   | "SAVINGS_RATE"
   | "FIXED_COST_RATIO"
+  | "VARIABLE_COST_RATIO"
   | "EMERGENCY_FUND_MONTHS"
   | "DEBT_TO_ASSET"
   | "FINANCIAL_NET_WORTH"
@@ -31,24 +32,20 @@ export type KpiTarget = {
 export const KPI_META: Record<KpiCode, { label: string; unit: "ratio" | "months" | "won"; comparison: "GTE" | "LTE"; help: string }> = {
   SAVINGS_RATE: { label: "저축률", unit: "ratio", comparison: "GTE", help: "순이익 ÷ 매출" },
   FIXED_COST_RATIO: { label: "고정비율", unit: "ratio", comparison: "LTE", help: "고정비 ÷ 매출" },
+  VARIABLE_COST_RATIO: { label: "변동비율", unit: "ratio", comparison: "LTE", help: "변동비(환불 등 차감) ÷ 매출" },
   EMERGENCY_FUND_MONTHS: { label: "비상금", unit: "months", comparison: "GTE", help: "유동자산 ÷ 월 생활비" },
   DEBT_TO_ASSET: { label: "부채비율", unit: "ratio", comparison: "LTE", help: "부채 ÷ 자산" },
   FINANCIAL_NET_WORTH: { label: "금융 순자산", unit: "won", comparison: "GTE", help: "차량 등 동산을 뺀 순자산" },
   NET_WORTH: { label: "순자산", unit: "won", comparison: "GTE", help: "총자산 − 총부채" },
 };
 
-export const KPI_ORDER: KpiCode[] = [
-  "SAVINGS_RATE",
-  "FIXED_COST_RATIO",
-  "EMERGENCY_FUND_MONTHS",
-  "DEBT_TO_ASSET",
-  "FINANCIAL_NET_WORTH",
-  "NET_WORTH",
-];
+/* 화면에서 관리하는 핵심 지표: 저축률 · 고정비율 · 변동비율 (나머지는 내부 계산용) */
+export const KPI_ORDER: KpiCode[] = ["SAVINGS_RATE", "FIXED_COST_RATIO", "VARIABLE_COST_RATIO"];
 
 export const DEFAULT_TARGETS: KpiTarget[] = [
   { code: "SAVINGS_RATE", comparison: "GTE", value: 0.3, targetDate: null },
   { code: "FIXED_COST_RATIO", comparison: "LTE", value: 0.5, targetDate: null },
+  { code: "VARIABLE_COST_RATIO", comparison: "LTE", value: 0.4, targetDate: null },
   { code: "EMERGENCY_FUND_MONTHS", comparison: "GTE", value: 3, targetDate: null },
   { code: "DEBT_TO_ASSET", comparison: "LTE", value: 1, targetDate: null },
   { code: "FINANCIAL_NET_WORTH", comparison: "GTE", value: 0, targetDate: null },
@@ -176,6 +173,7 @@ function kpiOf(row: Omit<SimMonth, "kpi">, kpiRevenue: number): Record<KpiCode, 
   return {
     SAVINGS_RATE: kpiRevenue > 0 ? (kpiRevenue - row.opex) / kpiRevenue : null,
     FIXED_COST_RATIO: kpiRevenue > 0 ? row.opexFixed / kpiRevenue : null,
+    VARIABLE_COST_RATIO: kpiRevenue > 0 ? row.opexVariable / kpiRevenue : null,
     EMERGENCY_FUND_MONTHS: row.opex > 0 ? row.liquid / row.opex : null,
     DEBT_TO_ASSET: row.totalAssets > 0 ? row.debt / row.totalAssets : null,
     FINANCIAL_NET_WORTH: row.financialNetWorth,

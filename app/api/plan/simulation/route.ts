@@ -100,6 +100,7 @@ export async function GET() {
       current: {
         SAVINGS_RATE: report.kpi.savingsRate,
         FIXED_COST_RATIO: report.kpi.fixedCostRatio,
+        VARIABLE_COST_RATIO: report.kpi.variableCostRatio,
         EMERGENCY_FUND_MONTHS: report.kpi.emergencyFundMonths,
         DEBT_TO_ASSET: report.kpi.debtToAsset,
         FINANCIAL_NET_WORTH: report.snapshot?.financialNetWorth ?? null,

@@ -48,14 +48,12 @@ export function CostBreakdownPanel({
   breakdown,
   revenue,
   avgNonOpNet,
-  liquid,
   targets,
   obligations,
 }: {
   breakdown: CostBreakdownData;
   revenue: number;
   avgNonOpNet: number;
-  liquid: number;
   targets: KpiTarget[];
   obligations: ObligationLike[];
 }) {
@@ -70,7 +68,7 @@ export function CostBreakdownPanel({
   const target = (code: KpiTarget["code"]) => targets.find((row) => row.code === code)?.value ?? null;
   const fixedTarget = target("FIXED_COST_RATIO");
   const savingsTarget = target("SAVINGS_RATE");
-  const emergencyTarget = target("EMERGENCY_FUND_MONTHS");
+  const variableTarget = target("VARIABLE_COST_RATIO");
 
   const installmentByName = new Map(
     obligations.filter((row) => row.counterparty).map((row) => [row.counterparty as string, row])
@@ -78,27 +76,26 @@ export function CostBreakdownPanel({
 
   // 목표 KPI를 금액 한도로 환산
   const guides = [
+    savingsTarget !== null && {
+      title: `저축률 ≥ ${pct(savingsTarget)}`,
+      limitLabel: "월 생활비(고정+변동) 한도",
+      limit: revenue + avgNonOpNet - revenue * savingsTarget,
+      current: opexNet,
+      hint: `매출 ${manwon(revenue)} + 영업외 ${manwon(avgNonOpNet)} − 목표 저축액 ${manwon(revenue * savingsTarget)}`,
+    },
     fixedTarget !== null && {
       title: `고정비율 ≤ ${pct(fixedTarget)}`,
       limitLabel: "월 고정비 한도",
       limit: revenue * fixedTarget,
       current: fixed,
-      hint: "월세·보험·통신·구독 중 줄일 수 있는 것이 있는지 아래 고정비 표에서 확인하세요.",
+      hint: "주거·통신·보험·교통·자동차 중 줄일 수 있는 것이 있는지 아래 고정비 표에서 확인하세요.",
     },
-    savingsTarget !== null && {
-      title: `저축률 ≥ ${pct(savingsTarget)}`,
-      limitLabel: "월 생활비(영업비용) 한도",
-      limit: revenue + avgNonOpNet - revenue * savingsTarget,
-      current: opexNet,
-      hint: `매출 ${manwon(revenue)} + 영업외 ${manwon(avgNonOpNet)} − 목표 저축액 ${manwon(revenue * savingsTarget)}`,
-    },
-    emergencyTarget !== null && {
-      title: `비상자금 ≥ ${emergencyTarget}개월`,
-      limitLabel: "필요 유동자산",
-      limit: emergencyTarget * opexNet,
-      current: liquid,
-      reverse: true,
-      hint: `월 생활비 ${manwon(opexNet)} × ${emergencyTarget}개월. 생활비를 줄이면 필요액도 줄어듭니다.`,
+    variableTarget !== null && {
+      title: `변동비율 ≤ ${pct(variableTarget)}`,
+      limitLabel: "월 변동비 한도",
+      limit: revenue * variableTarget,
+      current: variableNet,
+      hint: "여행·뷰티처럼 큰 지출이 몰린 달이 평균을 끌어올립니다. 아래 변동비 표에서 항목별로 확인하세요.",
     },
   ].filter(Boolean) as { title: string; limitLabel: string; limit: number; current: number; reverse?: boolean; hint: string }[];
 
