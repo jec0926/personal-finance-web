@@ -54,6 +54,7 @@ export type BanksaladIngestResult = {
   skippedZeroCount: number;
   insertedCount: number;
   duplicateCount: number;
+  payDoubleEntryCount: number;
   ruleMatchedCount: number;
   reviewRequiredCount: number;
   unmappedPnlCount: number;
@@ -441,10 +442,19 @@ export async function ingestBanksaladFile(
       insertedCount += data?.length ?? 0;
     }
 
-    // 5. 재무현황 스냅샷
+    // 5. 간편결제/머니 이중기록 정리 (같은 결제가 두 번 기록된 건을 DUPLICATE 처리)
+    const { data: payDoubleCount, error: payDoubleError } = await supabase.rpc(
+      "mark_banksalad_pay_double_entries",
+      { p_user_id: userId }
+    );
+    if (payDoubleError) {
+      throw new Error(payDoubleError.message);
+    }
+
+    // 6. 재무현황 스냅샷
     await saveSnapshot(supabase, userId, batchId, workbook.snapshot);
 
-    // 6. Batch 완료
+    // 7. Batch 완료
     const parsedCount = payload.length;
     const duplicateCount = parsedCount - insertedCount;
 
@@ -473,6 +483,7 @@ export async function ingestBanksaladFile(
       skippedZeroCount,
       insertedCount,
       duplicateCount,
+      payDoubleEntryCount: Number(payDoubleCount ?? 0),
       ruleMatchedCount,
       reviewRequiredCount: payload.filter((row) => row.review_required).length,
       unmappedPnlCount: payload.filter(
