@@ -124,6 +124,17 @@ async function loadClassificationRules(
         "is_active",
         true
       )
+      /*
+       * 공통 규칙(null) + 이 원본 전용 규칙만.
+       * 뱅크샐러드 전용 규칙은 제외.
+       */
+      .or(
+        `source_system.is.null,source_system.eq.${
+          sourceType === "CARD"
+            ? "WOORI_CARD"
+            : "WOORI_BANK"
+        }`
+      )
       .order(
         "priority",
         {
@@ -844,6 +855,12 @@ export async function POST(
 
             source_type:
               transaction.sourceType,
+
+            source_system:
+              transaction.sourceType ===
+              "CARD"
+                ? "WOORI_CARD"
+                : "WOORI_BANK",
 
             account_name:
               transaction.accountName,

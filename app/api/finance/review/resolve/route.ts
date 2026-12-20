@@ -816,6 +816,13 @@ export async function POST(
           source_type:
             selected.source_type,
 
+          /*
+           * 검토 화면에서 새로 만든 규칙은
+           * 모든 원본(뱅크샐러드 포함)에 적용.
+           */
+          source_system:
+            null,
+
           match_field:
             matchField,
 

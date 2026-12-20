@@ -10,10 +10,23 @@ type SourceType =
   | "BANK"
   | "CARD";
 
+type BatchSourceType =
+  | SourceType
+  | "BANKSALAD";
+
+const BATCH_SOURCE_LABEL: Record<
+  BatchSourceType,
+  string
+> = {
+  BANK: "은행",
+  CARD: "카드",
+  BANKSALAD: "뱅크샐러드",
+};
+
 type UploadBatch = {
   id: string;
 
-  source_type: SourceType;
+  source_type: BatchSourceType;
 
   original_filename: string;
 
@@ -39,26 +52,24 @@ type UploadBatch = {
 
 export default function FinanceUploadPage() {
   const [
-    sourceType,
-    setSourceType,
-  ] =
-    useState<SourceType>(
-      "BANK"
-    );
-
-  const [
-    accountName,
-    setAccountName,
-  ] =
-    useState("");
-
-  const [
-    selectedFile,
-    setSelectedFile,
+    banksaladFile,
+    setBanksaladFile,
   ] =
     useState<File | null>(
       null
     );
+
+  const [
+    banksaladPassword,
+    setBanksaladPassword,
+  ] =
+    useState("");
+
+  const [
+    banksaladUploading,
+    setBanksaladUploading,
+  ] =
+    useState(false);
 
   const [
     batches,
@@ -67,12 +78,6 @@ export default function FinanceUploadPage() {
     useState<
       UploadBatch[]
     >([]);
-
-  const [
-    uploading,
-    setUploading,
-  ] =
-    useState(false);
 
   const [
     loading,
@@ -140,20 +145,19 @@ export default function FinanceUploadPage() {
     void loadBatches();
   }, []);
 
-  async function handleSubmit(
+  async function handleBanksaladSubmit(
     event: FormEvent
   ) {
     event.preventDefault();
 
-    if (!selectedFile) {
+    if (!banksaladFile) {
       setError(
-        "파일을 선택해주세요."
+        "뱅크샐러드 zip 또는 xlsx 파일을 선택해주세요."
       );
-
       return;
     }
 
-    setUploading(true);
+    setBanksaladUploading(true);
     setError(null);
     setMessage(null);
 
@@ -163,25 +167,18 @@ export default function FinanceUploadPage() {
 
       formData.append(
         "file",
-        selectedFile
+        banksaladFile
       );
-
       formData.append(
-        "sourceType",
-        sourceType
-      );
-
-      formData.append(
-        "accountName",
-        accountName
+        "password",
+        banksaladPassword
       );
 
       const response =
         await fetch(
-          "/api/finance/upload",
+          "/api/finance/banksalad",
           {
             method: "POST",
-
             body: formData,
           }
         );
@@ -199,18 +196,28 @@ export default function FinanceUploadPage() {
         );
       }
 
+      const won = (
+        value: number
+      ) =>
+        `${Math.round(
+          value
+        ).toLocaleString(
+          "ko-KR"
+        )}원`;
+
       setMessage(
         [
           `${data.filename} 처리 완료`,
-          `읽은 거래 ${data.parsedCount}건`,
-          `신규 저장 ${data.insertedCount}건`,
-          `중복 ${data.duplicateCount}건`,
+          `거래 ${data.parsedCount}건 중 신규 ${data.insertedCount}건 · 기존 ${data.duplicateCount}건`,
+          `검토 필요 ${data.reviewRequiredCount}건`,
+          `${data.snapshot.asOfDate} 기준 순자산 ${won(
+            data.snapshot.netWorth
+          )}`,
         ].join(" · ")
       );
 
-      setSelectedFile(
-        null
-      );
+      setBanksaladFile(null);
+      setBanksaladPassword("");
 
       await loadBatches();
     } catch (err) {
@@ -220,7 +227,7 @@ export default function FinanceUploadPage() {
           : "업로드 중 오류가 발생했습니다."
       );
     } finally {
-      setUploading(false);
+      setBanksaladUploading(false);
     }
   }
 
@@ -247,8 +254,8 @@ export default function FinanceUploadPage() {
           </h1>
 
           <p className="mt-2 text-sm text-gray-500">
-            은행 및 카드 Excel
-            거래내역을 업로드합니다.
+            뱅크샐러드 내보내기 파일로
+            거래내역과 자산 현황을 함께 등록합니다.
           </p>
         </header>
 
@@ -266,78 +273,35 @@ export default function FinanceUploadPage() {
 
         <section className="mt-6 rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
           <h2 className="text-lg font-semibold text-gray-900">
-            Excel 거래내역 등록
+            뱅크샐러드 내보내기 등록
           </h2>
+
+          <p className="mt-1 text-sm text-gray-500">
+            이메일로 받은 zip을 그대로
+            올리면 됩니다. 기존 거래는
+            유지되고 새 거래만 추가되며,
+            재무현황은 기준일 스냅샷으로
+            저장됩니다.
+          </p>
 
           <form
             onSubmit={
-              handleSubmit
+              handleBanksaladSubmit
             }
             className="mt-6 grid gap-5 md:grid-cols-2"
           >
             <label>
               <span className="text-sm font-medium text-gray-700">
-                자료 구분
-              </span>
-
-              <select
-                value={
-                  sourceType
-                }
-                onChange={(
-                  event
-                ) =>
-                  setSourceType(
-                    event.target
-                      .value as SourceType
-                  )
-                }
-                className="mt-2 w-full rounded-xl border border-gray-300 bg-white px-4 py-3"
-              >
-                <option value="BANK">
-                  은행
-                </option>
-
-                <option value="CARD">
-                  카드
-                </option>
-              </select>
-            </label>
-
-            <label>
-              <span className="text-sm font-medium text-gray-700">
-                계좌/카드 표시명
-              </span>
-
-              <input
-                value={
-                  accountName
-                }
-                onChange={(
-                  event
-                ) =>
-                  setAccountName(
-                    event.target
-                      .value
-                  )
-                }
-                placeholder="예: 우리은행 본계좌"
-                className="mt-2 w-full rounded-xl border border-gray-300 px-4 py-3"
-              />
-            </label>
-
-            <label className="md:col-span-2">
-              <span className="text-sm font-medium text-gray-700">
-                XLS / XLSX
+                ZIP / XLSX
               </span>
 
               <input
                 type="file"
-                accept=".xls,.xlsx"
+                accept=".zip,.xlsx"
                 onChange={(
                   event
                 ) => {
-                  setSelectedFile(
+                  setBanksaladFile(
                     event.target
                       .files?.[0] ??
                       null
@@ -347,17 +311,41 @@ export default function FinanceUploadPage() {
               />
             </label>
 
+            <label>
+              <span className="text-sm font-medium text-gray-700">
+                zip 비밀번호
+              </span>
+
+              <input
+                type="password"
+                autoComplete="off"
+                value={
+                  banksaladPassword
+                }
+                onChange={(
+                  event
+                ) =>
+                  setBanksaladPassword(
+                    event.target
+                      .value
+                  )
+                }
+                placeholder="비우면 서버에 저장된 비밀번호 사용"
+                className="mt-2 w-full rounded-xl border border-gray-300 px-4 py-3"
+              />
+            </label>
+
             <div className="md:col-span-2">
               <button
                 type="submit"
                 disabled={
-                  uploading
+                  banksaladUploading
                 }
                 className="rounded-xl bg-gray-900 px-5 py-3 text-sm font-medium text-white disabled:opacity-50"
               >
-                {uploading
+                {banksaladUploading
                   ? "처리 중..."
-                  : "업로드 및 거래 등록"}
+                  : "뱅크샐러드 파일 등록"}
               </button>
             </div>
           </form>
@@ -447,10 +435,10 @@ export default function FinanceUploadPage() {
                           </td>
 
                           <td className="px-4 py-3">
-                            {batch.source_type ===
-                            "BANK"
-                              ? "은행"
-                              : "카드"}
+                            {BATCH_SOURCE_LABEL[
+                              batch.source_type
+                            ] ??
+                              batch.source_type}
                           </td>
 
                           <td className="px-4 py-3 font-medium text-gray-800">

@@ -1,6 +1,18 @@
 export type SourceType =
   | "BANK"
-  | "CARD";
+  | "CARD"
+  | "PAY"
+  | "OTHER";
+
+/*
+ * 거래 원천 시스템.
+ * 뱅크샐러드 내보내기가 기준 원본이고
+ * 우리은행/우리카드 원본 XLS는 보조 자료다.
+ */
+export type SourceSystem =
+  | "WOORI_BANK"
+  | "WOORI_CARD"
+  | "BANKSALAD";
 
 export type TransactionType =
   | "EXPENSE"
