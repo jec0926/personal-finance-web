@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 
 import {
   AmountLineChart,
+  InvestLineChart,
   RatioLineChart,
   SavingsLineChart,
   type SavingsPoint,
@@ -10,6 +11,7 @@ import {
 } from "@/components/dashboard/yearly-charts";
 import { EmptyState, PageHeader, StatusBadge } from "@/components/ui/finance-ui";
 import { getOrCreateAppUser } from "@/lib/auth/app-user";
+import { brokerLabel, loadBrokerPositions } from "@/lib/finance/invest/holdings";
 import type { KpiCode } from "@/lib/finance/plan/simulate";
 import { buildFinanceReport, loadYearPnl } from "@/lib/finance/report/build-report";
 import { supabaseAdmin } from "@/lib/supabase/admin";
@@ -60,7 +62,12 @@ export default async function DashboardPage({
   const currentYear = Number(report.currentMonth.slice(0, 4));
   const requested = Number(Array.isArray(params.year) ? params.year[0] : params.year);
   const year = Number.isInteger(requested) && requested >= 2000 && requested <= currentYear ? requested : currentYear;
-  const { pnl, years, cashEnd, savingsEnd } = await loadYearPnl(supabaseAdmin, user.id, year);
+  const [{ pnl, years, cashEnd, savingsEnd }, broker] = await Promise.all([
+    loadYearPnl(supabaseAdmin, user.id, year),
+    loadBrokerPositions(supabaseAdmin, user.id),
+  ]);
+  const brokerNames = new Set<string>(broker.positions.map((row) => brokerLabel(row.broker)));
+  const linkedInvestments = report.investments.filter((row) => !brokerNames.has(row.institution ?? ""));
 
   const targetOf = (code: KpiCode) => report.targets.find((row) => row.code === code)?.value ?? 0;
   const savingGoal = targetOf("MONTHLY_SAVING");
@@ -227,6 +234,80 @@ export default async function DashboardPage({
             <Tile label="저축성 자산 (적금·청약 등)" value={won(savingsGroup?.amount ?? 0)} sub={`올해 적립 ${won(yearSaved)}`} />
           </div>
 
+          {broker.positions.length === 0 ? (
+            <div className="finance-panel rounded-xl p-6">
+              <h3 className="text-sm font-semibold text-gray-900">업비트</h3>
+              <p className="mt-2 text-sm text-gray-500">
+                아직 수집된 데이터가 없습니다. 집 PC에서 <code className="rounded bg-gray-100 px-1">npm run sync:upbit</code>를 실행하면 보유 코인과 수익률이
+                표시됩니다.
+              </p>
+            </div>
+          ) : (
+            broker.positions.map((position) => {
+              const pnlAmount = position.valuation - position.principal;
+              const captured = new Date(new Date(position.capturedAt).getTime() + 9 * 60 * 60 * 1000).toISOString();
+              return (
+                <div key={position.broker} className="finance-panel rounded-xl p-6">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <h3 className="text-sm font-semibold text-gray-900">
+                      {brokerLabel(position.broker)}
+                      <span className="ml-2 text-xs font-normal text-gray-500">
+                        {captured.slice(0, 10)} {captured.slice(11, 16)} 기준
+                      </span>
+                    </h3>
+                    <p className="text-sm tabular-nums text-gray-700">
+                      평가금 <span className="font-semibold text-gray-950">{won(position.valuation)}</span> · 원금 {won(position.principal)} ·{" "}
+                      <span className={`font-semibold ${pnlAmount < 0 ? "text-red-600" : "text-emerald-700"}`}>
+                        {pnlAmount >= 0 ? "+" : ""}
+                        {won(pnlAmount)} ({position.returnRate === null ? "-" : `${position.returnRate >= 0 ? "+" : ""}${position.returnRate.toFixed(2)}%`})
+                      </span>{" "}
+                      · 예수금 {won(position.cash)}
+                    </p>
+                  </div>
+                  <div className="mt-3 overflow-x-auto">
+                    <table className="min-w-full text-right text-sm tabular-nums">
+                      <thead className="text-xs text-gray-500">
+                        <tr className="border-b border-gray-200">
+                          <th className="py-2 pr-3 text-left font-medium">종목</th>
+                          <th className="py-2 pr-3 font-medium">보유 수량</th>
+                          <th className="py-2 pr-3 font-medium">평균 매수가</th>
+                          <th className="py-2 pr-3 font-medium">현재가</th>
+                          <th className="py-2 pr-3 font-medium">원금</th>
+                          <th className="py-2 pr-3 font-medium">평가금</th>
+                          <th className="py-2 font-medium">수익률</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {position.holdings.map((row) => (
+                          <tr key={row.symbol} className="border-b border-gray-100">
+                            <td className="py-2 pr-3 text-left">
+                              {row.name}
+                              <span className="ml-1 text-xs text-gray-400">{row.symbol}</span>
+                            </td>
+                            <td className="py-2 pr-3">{row.quantity.toLocaleString("ko-KR", { maximumFractionDigits: 8 })}</td>
+                            <td className="py-2 pr-3">{row.avgBuyPrice.toLocaleString("ko-KR", { maximumFractionDigits: 4 })}</td>
+                            <td className="py-2 pr-3">{row.currentPrice === null ? "-" : row.currentPrice.toLocaleString("ko-KR", { maximumFractionDigits: 4 })}</td>
+                            <td className="py-2 pr-3">{won(row.principal)}</td>
+                            <td className="py-2 pr-3">{row.valuation === null ? "-" : won(row.valuation)}</td>
+                            <td className={`py-2 font-semibold ${row.returnRate !== null && row.returnRate < 0 ? "text-red-600" : "text-emerald-700"}`}>
+                              {row.returnRate === null ? "-" : `${row.returnRate >= 0 ? "+" : ""}${row.returnRate.toFixed(2)}%`}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {broker.history.length > 1 && (
+                    <div className="mt-4">
+                      <p className="text-xs text-gray-500">평가금·원금 추이 (수집일 기준)</p>
+                      <InvestLineChart data={broker.history} />
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+
           <div className="finance-panel rounded-xl p-6">
             <h3 className="text-sm font-semibold text-gray-900">저축 적립 추이</h3>
             <p className="mt-1 text-xs text-gray-500">
@@ -239,11 +320,11 @@ export default async function DashboardPage({
 
           <div className="grid gap-4 lg:grid-cols-2">
             <div className="finance-panel rounded-xl p-6">
-              <h3 className="text-sm font-semibold text-gray-900">투자 종목</h3>
-              {report.investments.length === 0 ? (
+              <h3 className="text-sm font-semibold text-gray-900">기타 투자 상품 (뱅크샐러드)</h3>
+              {linkedInvestments.length === 0 ? (
                 <p className="mt-3 text-sm text-gray-500">
-                  현재 뱅크샐러드에 잡힌 투자 상품이 없습니다{investGroup?.amount ? ` (투자성 자산 ${won(investGroup.amount)})` : ""}. 업비트·신한투자증권
-                  API를 연동하면 종목별 보유 수량·평균 매수가·수익률과 실현손익이 여기에 표시됩니다.
+                  뱅크샐러드에 잡힌 투자 상품이 없습니다{investGroup?.amount ? ` (투자성 자산 ${won(investGroup.amount)})` : ""}. 신한투자증권은 연동 후
+                  거래 이력과 실현손익이 표시됩니다.
                 </p>
               ) : (
                 <table className="mt-3 min-w-full text-right text-sm tabular-nums">
@@ -256,7 +337,7 @@ export default async function DashboardPage({
                     </tr>
                   </thead>
                   <tbody>
-                    {report.investments.map((row) => (
+                    {linkedInvestments.map((row) => (
                       <tr key={`${row.institution}-${row.productName}`} className="border-b border-gray-100">
                         <td className="py-2 pr-3 text-left">
                           {row.productName}

@@ -2,6 +2,7 @@ import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { brokerLabel, loadBrokerPositions } from "../invest/holdings";
 import { ANNUALIZED_ACCOUNTS } from "../plan/cost-breakdown";
 import { type KpiCode, type KpiTarget, mergeTargets } from "../plan/simulate";
 
@@ -666,15 +667,30 @@ export async function buildFinanceReport(supabase: SupabaseClient, userId: strin
     }));
   }
 
+  // API 연동 투자(업비트 등): 뱅크샐러드 재무현황에 없는 자산이므로 투자·총자산에 더한다
+  const { positions: brokerPositions } = await loadBrokerPositions(supabase, userId);
+  for (const position of brokerPositions) {
+    for (const holding of position.holdings) {
+      investments.push({
+        institution: brokerLabel(position.broker),
+        productName: `${holding.name} (${holding.symbol})`,
+        principal: holding.principal,
+        valuation: holding.valuation ?? 0,
+        returnRate: holding.returnRate,
+      });
+    }
+  }
+  const brokerAssets = brokerPositions.reduce((sum, row) => sum + row.valuation + row.cash, 0);
+
   const movableAmount = assetGroups.find((group) => group.label === "동산")?.amount ?? 0;
   const snapshot = snapshotRow
     ? {
         asOfDate: snapshotRow.as_of_date,
-        totalAssets: Number(snapshotRow.total_assets),
+        totalAssets: Number(snapshotRow.total_assets) + brokerAssets,
         totalLiabilities: Number(snapshotRow.total_liabilities),
-        netWorth: Number(snapshotRow.net_worth),
+        netWorth: Number(snapshotRow.net_worth) + brokerAssets,
         liquidAssets: Number(snapshotRow.liquid_assets),
-        financialNetWorth: Number(snapshotRow.net_worth) - movableAmount,
+        financialNetWorth: Number(snapshotRow.net_worth) + brokerAssets - movableAmount,
         creditScore: snapshotRow.credit_score,
         creditBureau: snapshotRow.credit_bureau,
       }
@@ -698,7 +714,7 @@ export async function buildFinanceReport(supabase: SupabaseClient, userId: strin
   const assetBuckets: AssetBuckets = {
     liquid,
     savings: groupAmount("저축성"),
-    invest: groupAmount("투자성"),
+    invest: groupAmount("투자성") + brokerAssets,
     movable: movableAmount,
     other: Math.max(
       0,

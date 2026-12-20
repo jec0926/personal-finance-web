@@ -211,3 +211,56 @@ export function SavingsLineChart({ data }: { data: SavingsPoint[] }) {
     </div>
   );
 }
+
+/* 투자 원금 vs 평가금 추이 (API 연동 수집일 기준) */
+export type InvestPoint = { date: string; principal: number; valuation: number };
+
+const INVEST_SERIES = [
+  { key: "valuation", label: "평가금", color: "#257de0" },
+  { key: "principal", label: "매수 원금", color: "#f47230" },
+] as const;
+
+export function InvestLineChart({ data }: { data: InvestPoint[] }) {
+  return (
+    <div className="h-64 w-full">
+      <ResponsiveContainer width="100%" height="100%">
+        <LineChart data={data} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
+          <CartesianGrid vertical={false} stroke="#eeeeee" />
+          <XAxis
+            dataKey="date"
+            tickFormatter={(date: string) => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`}
+            tickLine={false}
+            axisLine={{ stroke: "#d4d4d4" }}
+            tick={axisTick}
+            minTickGap={24}
+          />
+          <YAxis tickFormatter={manwon} tickLine={false} axisLine={false} width={56} tick={axisTick} domain={["auto", "auto"]} />
+          <Tooltip
+            formatter={(value, name) => [
+              `${Math.round(Number(value)).toLocaleString("ko-KR")}원`,
+              INVEST_SERIES.find((series) => series.key === name)?.label ?? String(name),
+            ]}
+            labelFormatter={(date) => String(date)}
+            contentStyle={{ borderRadius: 8, borderColor: "#e5e5e5", fontSize: 12 }}
+          />
+          <Legend
+            formatter={(name: string) => (
+              <span className="text-xs text-gray-700">{INVEST_SERIES.find((series) => series.key === name)?.label ?? name}</span>
+            )}
+          />
+          {INVEST_SERIES.map((series) => (
+            <Line
+              key={series.key}
+              type="monotone"
+              dataKey={series.key}
+              stroke={series.color}
+              strokeWidth={2}
+              dot={data.length <= 31 ? { r: 3, strokeWidth: 2, stroke: "#ffffff", fill: series.color } : false}
+              activeDot={{ r: 5 }}
+            />
+          ))}
+        </LineChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
