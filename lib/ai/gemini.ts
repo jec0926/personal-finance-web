@@ -38,19 +38,32 @@ export async function streamGeminiChat({
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error("GEMINI_API_KEY가 설정되지 않았습니다.");
 
-  const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(chatModel())}:streamGenerateContent?alt=sse`,
-    {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(chatModel())}:streamGenerateContent?alt=sse`;
+  const request = (withThinkingOff: boolean) =>
+    fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: system }] },
         contents: turns.map((turn) => ({ role: turn.role, parts: [{ text: turn.text }] })),
-        generationConfig: { maxOutputTokens, temperature: 0.4 },
+        generationConfig: {
+          maxOutputTokens,
+          temperature: 0.4,
+          // 생각(thinking) 단계를 끄면 첫 글자가 훨씬 빨리 온다
+          ...(withThinkingOff ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+        },
       }),
       signal,
-    }
-  );
+    });
+
+  let response = await request(true);
+  if (response.status === 400) {
+    // 모델이 thinkingBudget 0을 받지 않으면 설정 없이 다시 요청한다
+    const json = await response.json().catch(() => null);
+    const message = String(json?.error?.message ?? "");
+    if (!/thinking/i.test(message)) throw new Error(`Gemini 호출 실패: ${message || "HTTP 400"}`);
+    response = await request(false);
+  }
 
   if (!response.ok || !response.body) {
     const json = await response.json().catch(() => null);

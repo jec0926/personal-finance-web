@@ -6,7 +6,7 @@ import { getOrCreateAppUser } from "@/lib/auth/app-user";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 const MAX_TURNS = 20;
 const MAX_CHARS = 2000;
@@ -60,7 +60,9 @@ export async function POST(request: NextRequest) {
   };
 
   try {
+    const startedAt = Date.now();
     const context = await buildChatContext(supabaseAdmin, user.id, page);
+    const contextMs = Date.now() - startedAt;
     const last = turns[turns.length - 1];
     turns[turns.length - 1] = {
       role: "user",
@@ -68,6 +70,9 @@ export async function POST(request: NextRequest) {
     };
 
     const stream = await streamGeminiChat({ system: SYSTEM_PROMPT, turns, signal: request.signal });
+    console.log(
+      `[chat] page=${page.pathname} turns=${turns.length} contextMs=${contextMs} geminiHeadersMs=${Date.now() - startedAt - contextMs}`
+    );
     return new Response(stream, {
       headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
     });
