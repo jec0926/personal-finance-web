@@ -11,6 +11,7 @@ import {
   addMonths,
   type Baseline,
   DEFAULT_PARAMS,
+  isPromotionYear,
   formatKpi,
   KPI_META,
   KPI_ORDER,
@@ -61,6 +62,9 @@ const PARAM_FIELDS: { key: keyof ScenarioParams; label: string; unit: string; st
   { key: "extraIncomeMonthly", label: "추가 월수입(멘토링·부업)", unit: "원", step: 10000 },
   { key: "bonusAnnual", label: "연간 성과급·상여", unit: "원", step: 100000 },
   { key: "bonusMonth", label: "성과급 지급 월", unit: "월", step: 1 },
+  { key: "promotionStartYear", label: "첫 승진 연도(0=없음)", unit: "년", step: 1 },
+  { key: "promotionIntervalYears", label: "승진 주기", unit: "년", step: 1 },
+  { key: "promotionRaisePct", label: "승진 시 추가 인상", unit: "%", step: 1 },
   { key: "allocSavingsPct", label: "여유자금 → 저축", unit: "%", step: 5 },
   { key: "allocInvestPct", label: "여유자금 → 투자", unit: "%", step: 5 },
   { key: "allocPrepayPct", label: "여유자금 → 대출 조기상환", unit: "%", step: 5 },
@@ -708,6 +712,9 @@ export default function SimulationPage() {
                     <td className="py-2 pr-3 text-left">
                       {row.year}
                       {row.months < 12 && <span className="ml-1 text-xs text-gray-400">({row.months}개월)</span>}
+                      {scenarios[summaryScenario] && isPromotionYear(scenarios[summaryScenario].params, Number(row.year)) && (
+                        <span className="ml-1 rounded bg-blue-50 px-1.5 py-0.5 text-xs text-blue-700">승진</span>
+                      )}
                     </td>
                     <td className="py-2 pr-3">{won(row.salary)}</td>
                     <td className="py-2 pr-3">{won(row.otherRevenue)}</td>

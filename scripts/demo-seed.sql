@@ -3,6 +3,9 @@
 --   데모 사용자: demo@personal-finance.local
 --   다시 실행하면 데모 사용자 데이터만 지우고 새로 만든다.
 --   기간: 2026-01-01 ~ 2026-12-20, 모든 이름·금액은 가상
+--   페르소나: 컨설팅펌 컨설턴트 2년차, 연봉 5,000만원(세후 월 352만원)
+--   직급별 연봉(추정, 공식 테이블 아님): 컨설턴트 4,400~5,000만 / 시니어 5,500~6,500만
+--                                     / 매니저 7,500~9,000만 / 시니어 매니저 1억 이상
 -- =========================================================
 do $$
 declare
@@ -45,7 +48,7 @@ begin
     v_date := make_date(2026, v_month, 25);
     if v_date <= v_end then
       insert into demo_tx values (v_date, 'BANK', '데모 주거래통장', '(주)데모컴퍼니', 'INCOME', '급여', null,
-        case when v_month <= 6 then 3300000 else 3500000 end);
+        3520000); -- 연봉 5,000만원(컨설턴트 2년차 가정)의 세후 월 실수령액
     end if;
     insert into demo_tx values (make_date(2026, v_month, 20), 'BANK', '데모 주거래통장', '예금이자', 'INCOME', '금융수입', null,
       round(1000 + random() * 1200));
@@ -209,4 +212,25 @@ begin
 
   insert into public.plan_obligations (user_id, name, kind, monthly_amount, start_month, end_month, counterparty, is_active)
   values (v_user, '노트북 할부', 'INSTALLMENT', 110000, date '2026-09-01', date '2027-02-01', '데모전자 노트북 할부', true);
+
+  -- 시나리오: 직급 경로(2028 시니어, 2031 매니저 승진, 매년 3% 인상 + 승진 시 15%)
+  insert into public.plan_scenarios (user_id, name, sort_order, params) values
+  (v_user, '컨설턴트 경로 (승진)', 0, jsonb_build_object(
+    'salaryGrowthPct', 3, 'livingCostChangePct', 0, 'inflationPct', 2,
+    'extraIncomeMonthly', 30000, 'bonusAnnual', 2000000, 'bonusMonth', 7,
+    'promotionStartYear', 2028, 'promotionIntervalYears', 3, 'promotionRaisePct', 15,
+    'allocSavingsPct', 50, 'allocInvestPct', 50, 'allocPrepayPct', 0,
+    'savingsReturnPct', 3, 'investReturnPct', 5, 'movableDepreciationPct', 15)),
+  (v_user, '승진 경로 + 생활비 10% 절감', 1, jsonb_build_object(
+    'salaryGrowthPct', 3, 'livingCostChangePct', -10, 'inflationPct', 2,
+    'extraIncomeMonthly', 30000, 'bonusAnnual', 2000000, 'bonusMonth', 7,
+    'promotionStartYear', 2028, 'promotionIntervalYears', 3, 'promotionRaisePct', 15,
+    'allocSavingsPct', 40, 'allocInvestPct', 60, 'allocPrepayPct', 0,
+    'savingsReturnPct', 3, 'investReturnPct', 5, 'movableDepreciationPct', 15)),
+  (v_user, '승진 없음 (인상 3%만)', 2, jsonb_build_object(
+    'salaryGrowthPct', 3, 'livingCostChangePct', 0, 'inflationPct', 2,
+    'extraIncomeMonthly', 30000, 'bonusAnnual', 2000000, 'bonusMonth', 7,
+    'promotionStartYear', 0, 'promotionIntervalYears', 3, 'promotionRaisePct', 0,
+    'allocSavingsPct', 50, 'allocInvestPct', 50, 'allocPrepayPct', 0,
+    'savingsReturnPct', 3, 'investReturnPct', 5, 'movableDepreciationPct', 15));
 end $$;

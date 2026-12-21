@@ -91,6 +91,9 @@ export type ScenarioParams = {
   extraIncomeMonthly: number; // 멘토링·부업 등 매달 평균적으로 들어오는 추가 매출
   bonusAnnual: number; // 연간 성과급·상여 (지급 월에 한 번)
   bonusMonth: number; // 1~12
+  promotionStartYear: number; // 첫 승진 연도 (0이면 승진 없음)
+  promotionIntervalYears: number; // 이후 승진 주기 (년)
+  promotionRaisePct: number; // 승진 시 추가 인상률 (%)
   allocSavingsPct: number;
   allocInvestPct: number;
   allocPrepayPct: number;
@@ -106,6 +109,9 @@ export const DEFAULT_PARAMS: ScenarioParams = {
   extraIncomeMonthly: 0,
   bonusAnnual: 0,
   bonusMonth: 1,
+  promotionStartYear: 0,
+  promotionIntervalYears: 3,
+  promotionRaisePct: 0,
   allocSavingsPct: 50,
   allocInvestPct: 50,
   allocPrepayPct: 0,
@@ -113,6 +119,14 @@ export const DEFAULT_PARAMS: ScenarioParams = {
   investReturnPct: 5,
   movableDepreciationPct: 15,
 };
+
+/** 1월에 승진(직급 상승)이 반영되는 해인지 */
+export function isPromotionYear(params: ScenarioParams, year: number) {
+  const start = Math.round(params.promotionStartYear);
+  if (!start || params.promotionRaisePct === 0 || year < start) return false;
+  const interval = Math.max(1, Math.round(params.promotionIntervalYears));
+  return (year - start) % interval === 0;
+}
 
 export const PRESET_SCENARIOS: { name: string; params: ScenarioParams }[] = [
   { name: "현재 유지", params: DEFAULT_PARAMS },
@@ -218,6 +232,9 @@ export function simulate(
 
     if (index > 0 && month.endsWith("-01")) {
       salary *= 1 + params.salaryGrowthPct / 100;
+      if (isPromotionYear(params, Number(month.slice(0, 4)))) {
+        salary *= 1 + params.promotionRaisePct / 100;
+      }
     }
 
     const priceFactor = Math.pow(1 + params.inflationPct / 100, index / 12);
