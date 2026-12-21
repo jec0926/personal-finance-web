@@ -40,6 +40,12 @@ const NAVIGATION: NavGroup[] = [
     ],
   },
   {
+    label: "투자",
+    items: [
+      { label: "종합 포트폴리오", href: "/invest/portfolio" },
+    ],
+  },
+  {
     label: "내 돈 관리",
     items: [
       {
@@ -223,6 +229,10 @@ export default function AppShell({
             {
               label: "홈",
               href: "/",
+            },
+            {
+              label: "포트폴리오",
+              href: "/invest/portfolio",
             },
             {
               label: "거래",

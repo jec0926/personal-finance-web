@@ -3,13 +3,16 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 /*
- * API 연동 투자 보유 현황 (현재 업비트)
+ * API 연동 투자 보유 현황 (업비트, 한국투자증권 등 로컬 수집기가 올린 스냅샷)
  *  - 최신 스냅샷의 종목별 보유 수량·평균 매수가·현재가·수익률
  *  - 날짜별 마지막 스냅샷으로 원금·평가금 추이
  */
 
+export type HoldingAssetType = "STOCK" | "ETF" | "BOND" | "CRYPTO" | "FUND" | "OTHER";
+
 export type Holding = {
   symbol: string;
+  assetType: HoldingAssetType;
   name: string;
   quantity: number;
   avgBuyPrice: number;
@@ -20,7 +23,7 @@ export type Holding = {
 };
 
 export type BrokerPosition = {
-  broker: "UPBIT" | "SHINHAN";
+  broker: "UPBIT" | "SHINHAN" | "KIS";
   capturedAt: string;
   cash: number;
   principal: number;
@@ -31,7 +34,7 @@ export type BrokerPosition = {
 
 export type InvestHistoryPoint = { date: string; principal: number; valuation: number; cash: number };
 
-const BROKER_LABEL = { UPBIT: "업비트", SHINHAN: "신한투자증권" } as const;
+const BROKER_LABEL = { UPBIT: "업비트", SHINHAN: "신한투자증권", KIS: "한국투자증권" } as const;
 
 export function brokerLabel(broker: BrokerPosition["broker"]) {
   return BROKER_LABEL[broker];
@@ -60,7 +63,7 @@ export async function loadBrokerPositions(
   for (const snapshot of latest.values()) {
     const { data: rows, error: holdingError } = await supabase
       .from("invest_holdings")
-      .select("symbol, name, quantity, avg_buy_price, current_price, principal, valuation")
+      .select("symbol, name, asset_type, quantity, avg_buy_price, current_price, principal, valuation")
       .eq("snapshot_id", snapshot.id);
     if (holdingError) throw new Error(holdingError.message);
 
@@ -70,6 +73,8 @@ export async function loadBrokerPositions(
         const valuation = row.valuation === null ? null : Number(row.valuation);
         return {
           symbol: row.symbol as string,
+          assetType: ((row.asset_type as HoldingAssetType | null) ??
+            (snapshot.broker === "UPBIT" ? "CRYPTO" : "STOCK")) as HoldingAssetType,
           name: (row.name as string | null) ?? (row.symbol as string),
           quantity: Number(row.quantity),
           avgBuyPrice: Number(row.avg_buy_price),

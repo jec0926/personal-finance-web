@@ -21,6 +21,10 @@ declare
   v_btc numeric;
   v_eth numeric;
   v_xrp numeric;
+  v_sam numeric;
+  v_k200 numeric;
+  v_spx numeric;
+  v_bond numeric;
   v_end date := date '2026-12-20';
 begin
   perform setseed(0.42);
@@ -38,6 +42,7 @@ begin
   delete from public.plan_obligations where user_id = v_user;
   delete from public.plan_scenarios where user_id = v_user;
   delete from public.ai_monthly_comments where user_id = v_user;
+  delete from public.portfolio_targets where user_id = v_user;
 
   create temp table demo_tx (
     d date, src text, acct text, cp text, typ text, l1 text, l2 text, amt numeric
@@ -146,7 +151,9 @@ begin
   -- 업비트 투자금 이체
   insert into demo_tx values
     (date '2026-03-26', 'BANK', '데모 주거래통장', '업비트 입금', 'INVESTMENT_TRANSFER', '투자', null, -1000000),
-    (date '2026-09-26', 'BANK', '데모 주거래통장', '업비트 입금', 'INVESTMENT_TRANSFER', '투자', null, -500000);
+    (date '2026-09-26', 'BANK', '데모 주거래통장', '업비트 입금', 'INVESTMENT_TRANSFER', '투자', null, -500000),
+    (date '2026-04-10', 'BANK', '데모 주거래통장', '한국투자증권 이체', 'INVESTMENT_TRANSFER', '투자', null, -3000000),
+    (date '2026-10-12', 'BANK', '데모 주거래통장', '한국투자증권 이체', 'INVESTMENT_TRANSFER', '투자', null, -3700000);
 
   -- 카드대금: 전월 카드 사용액을 매달 14일 주계좌에서 결제
   insert into demo_tx
@@ -202,6 +209,27 @@ begin
       (v_inv, v_user, 'ETH', '이더리움', 0.15, 3200000, round(v_eth), 480000, round(0.15 * v_eth)),
       (v_inv, v_user, 'XRP', '리플', 104, 2500, round(v_xrp), 260000, round(104 * v_xrp));
   end loop;
+
+  -- ---------- 한국투자증권 (가상 시세, 최근 30일 매일 수집했다고 가정) ----------
+  for v_day_offset in reverse 29..0 loop
+    v_sam := round(68000 * (1 + 0.05 * (29 - v_day_offset) / 29.0 + (random()::numeric - 0.5) * 0.03), -2);
+    v_k200 := round(35500 * (1 + 0.035 * (29 - v_day_offset) / 29.0 + (random()::numeric - 0.5) * 0.02), -1);
+    v_spx := round(21400 * (1 + 0.03 * (29 - v_day_offset) / 29.0 + (random()::numeric - 0.5) * 0.02), -1);
+    v_bond := round(112500 * (1 + 0.004 * (29 - v_day_offset) / 29.0 + (random()::numeric - 0.5) * 0.004), -1);
+    insert into public.invest_snapshots (user_id, broker, captured_at, cash_balance, total_principal, total_valuation)
+    values (v_user, 'KIS', (date '2026-12-21' - v_day_offset) + time '13:05' - interval '9 hours', 214500,
+            2480000 + 1700000 + 1950000 + 336000,
+            40 * v_sam + 50 * v_k200 + 100 * v_spx + 3 * v_bond)
+    returning id into v_inv;
+    insert into public.invest_holdings (snapshot_id, user_id, symbol, name, asset_type, quantity, avg_buy_price, current_price, principal, valuation) values
+      (v_inv, v_user, '005930', '삼성전자', 'STOCK', 40, 62000, v_sam, 2480000, 40 * v_sam),
+      (v_inv, v_user, '069500', 'KODEX 200', 'ETF', 50, 34000, v_k200, 1700000, 50 * v_k200),
+      (v_inv, v_user, '360750', 'TIGER 미국S&P500', 'ETF', 100, 19500, v_spx, 1950000, 100 * v_spx),
+      (v_inv, v_user, '148070', 'KOSEF 국고채10년', 'BOND', 3, 112000, v_bond, 336000, 3 * v_bond);
+  end loop;
+
+  insert into public.portfolio_targets (user_id, asset_class, target_pct) values
+    (v_user, 'CASH', 20), (v_user, 'SAVINGS', 30), (v_user, 'STOCK', 40), (v_user, 'CRYPTO', 10);
 
   -- ---------- 목표와 할부 ----------
   insert into public.kpi_targets (user_id, kpi_code, comparison, target_value, effective_from) values

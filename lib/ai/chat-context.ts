@@ -3,6 +3,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { loadBrokerPositions } from "../finance/invest/holdings";
+import { buildPortfolio } from "../finance/invest/portfolio";
 import { buildBaseline } from "../finance/plan/baseline";
 import { buildCostBreakdown } from "../finance/plan/cost-breakdown";
 import {
@@ -33,6 +34,7 @@ export type ChatPage = {
 
 const PAGE_LABELS: { prefix: string; label: string }[] = [
   { prefix: "/report", label: "리포트 (저축 목표·KPI·월별 손익)" },
+  { prefix: "/invest/portfolio", label: "종합 포트폴리오 (현금·적금·주식·코인 비중과 목표 비중)" },
   { prefix: "/plan/simulation", label: "재무 시뮬레이션 (시나리오별 5년 전망)" },
   { prefix: "/plan/model", label: "월별 계획표" },
   { prefix: "/finance/transactions", label: "거래내역" },
@@ -147,6 +149,37 @@ export async function buildChatContext(supabase: SupabaseClient, userId: string,
         returnRatePct: holding.returnRate === null ? null : Math.round(holding.returnRate * 10) / 10,
       })),
     }));
+  }
+
+  if (pathname.startsWith("/invest/portfolio")) {
+    const portfolio = await buildPortfolio(supabase, userId);
+    detail.portfolio = {
+      total: won(portfolio.total),
+      note: "차량 등 동산 제외. 리밸런싱(+)은 더 넣을 금액, (−)는 뺄 금액",
+      investedPrincipal: won(portfolio.invested.principal),
+      investedValuation: won(portfolio.invested.valuation),
+      investedReturnPct: portfolio.invested.returnRate === null ? null : Math.round(portfolio.invested.returnRate * 10) / 10,
+      classes: portfolio.classes.map((row) => ({
+        assetClass: row.label,
+        amount: won(row.amount),
+        weightPct: Math.round(row.weight * 1000) / 10,
+        targetPct: row.targetPct,
+        rebalance: row.rebalance === null ? null : won(row.rebalance),
+        returnRatePct: row.returnRate === null ? null : Math.round(row.returnRate * 10) / 10,
+        // 계좌·상품 이름은 보내지 않는다. 종목은 공개 티커와 유형만
+        holdings: row.items
+          .filter((item) => item.symbol)
+          .map((item) => ({
+            symbol: item.symbol,
+            type: item.type,
+            principal: won(item.principal),
+            valuation: won(item.amount),
+            returnRatePct: item.returnRate === null ? null : Math.round(item.returnRate * 10) / 10,
+          })),
+        otherAccounts: row.items.filter((item) => !item.symbol).length,
+      })),
+      dataAsOf: portfolio.sources.map((source) => ({ source: source.kind === "BANKSALAD" ? "bank-snapshot" : source.label, asOf: source.asOf })),
+    };
   }
 
   if (pathname.startsWith("/report") || pathname.startsWith("/plan")) {

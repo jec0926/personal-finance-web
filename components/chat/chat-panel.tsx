@@ -10,6 +10,7 @@ type Message = { role: "user" | "assistant"; content: string; error?: boolean };
 const STORAGE_KEY = "pf_chat_messages";
 
 const SUGGESTIONS: { prefix: string; items: string[] }[] = [
+  { prefix: "/invest/portfolio", items: ["지금 포트폴리오 비중을 평가해줘", "목표 비중에 맞추려면 무엇부터 옮겨야 해?", "코인 비중이 적당한 수준이야?"] },
   { prefix: "/report", items: ["저축 목표까지 얼마나 부족해?", "변동비는 어디서 줄이면 좋을까?", "이번 달 할 일 3가지만 알려줘"] },
   { prefix: "/plan/simulation", items: ["시나리오끼리 차이를 설명해줘", "5년 뒤 금융 순자산을 비교해줘", "저축률 목표를 달성하려면 뭘 바꿔야 해?"] },
   { prefix: "/", items: ["올해 생활 손익 흐름을 요약해줘", "현금 잉여가 줄어든 달은 왜 그래?", "투자 수익률은 어떻게 보면 돼?"] },
@@ -19,6 +20,7 @@ const PAGE_NAMES: { prefix: string; name: string }[] = [
   { prefix: "/report", name: "리포트" },
   { prefix: "/plan/simulation", name: "재무 시뮬레이션" },
   { prefix: "/plan/model", name: "월별 계획표" },
+  { prefix: "/invest/portfolio", name: "종합 포트폴리오" },
   { prefix: "/finance/transactions", name: "거래내역" },
   { prefix: "/finance/close", name: "월마감" },
   { prefix: "/finance/review", name: "거래 검토" },
@@ -31,7 +33,7 @@ function pageName(pathname: string) {
 }
 
 function suggestionsFor(pathname: string) {
-  if (pathname === "/") return SUGGESTIONS[2].items;
+  if (pathname === "/") return SUGGESTIONS.find((row) => row.prefix === "/")!.items;
   return (
     SUGGESTIONS.find((row) => row.prefix !== "/" && pathname.startsWith(row.prefix))?.items ?? [
       "지금 내 재무 상태를 요약해줘",
