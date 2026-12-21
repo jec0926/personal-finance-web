@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
+import { DemoBanner, DemoToggle } from "./demo-toggle";
+
 import type {
   ReactNode,
 } from "react";
@@ -181,6 +183,9 @@ export default function AppShell({
               <Link href="/finance/upload" className="rounded-lg bg-gray-100 px-3 py-2.5 text-center text-xs font-medium text-gray-700 hover:bg-gray-200">데이터 수집</Link>
               <Link href="/finance/review" className="rounded-lg bg-gray-100 px-3 py-2.5 text-center text-xs font-medium text-gray-700 hover:bg-gray-200">거래 검토</Link>
             </div>
+            <div className="mt-2">
+              <DemoToggle />
+            </div>
           </div>
 
         </div>
@@ -196,12 +201,15 @@ export default function AppShell({
             나의 재무
           </Link>
 
-          <Link
-            href="/finance/upload"
-            className="rounded-lg bg-gray-950 px-3 py-2 text-xs font-semibold text-white"
-          >
-            데이터 수집
-          </Link>
+          <div className="flex items-center gap-2">
+            <DemoToggle compact />
+            <Link
+              href="/finance/upload"
+              className="rounded-lg bg-gray-950 px-3 py-2 text-xs font-semibold text-white"
+            >
+              데이터 수집
+            </Link>
+          </div>
         </div>
 
         <nav className="flex overflow-x-auto border-t border-gray-100 px-2 [scrollbar-width:none]">
@@ -259,6 +267,7 @@ export default function AppShell({
       </div>
 
       <div className="min-w-0 flex-1">
+        <DemoBanner />
         {children}
       </div>
     </div>

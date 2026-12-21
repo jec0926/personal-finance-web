@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { getOrCreateAppUser } from "@/lib/auth/app-user";
+import { isDemoEmail } from "@/lib/auth/demo";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import {
   BanksaladDuplicateFileError,
@@ -32,6 +33,9 @@ export async function POST(request: NextRequest) {
 
   if (!user) {
     return NextResponse.json({ success: false, error: "로그인이 필요합니다." }, { status: 401 });
+  }
+  if (isDemoEmail(user.email)) {
+    return NextResponse.json({ success: false, error: "시연 모드에서는 업로드할 수 없습니다." }, { status: 403 });
   }
 
   const formData = await request.formData();

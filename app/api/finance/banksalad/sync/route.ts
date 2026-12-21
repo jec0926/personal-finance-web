@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { getOrCreateAppUser } from "@/lib/auth/app-user";
+import { isDemoEmail } from "@/lib/auth/demo";
 import { GmailNotConfiguredError, syncBanksaladFromGmail } from "@/lib/finance/banksalad/gmail";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 
@@ -39,6 +40,10 @@ export async function POST() {
   const user = await getOrCreateAppUser();
   if (!user) {
     return NextResponse.json({ success: false, error: "로그인이 필요합니다." }, { status: 401 });
+  }
+  // 시연 모드에서는 실제 메일을 가상 데이터 쪽으로 가져오지 않는다
+  if (isDemoEmail(user.email)) {
+    return NextResponse.json({ success: false, error: "시연 모드에서는 수집할 수 없습니다." }, { status: 403 });
   }
 
   try {

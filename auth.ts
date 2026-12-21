@@ -1,5 +1,8 @@
 import NextAuth from "next-auth";
 import Google from "next-auth/providers/google";
+import { cookies } from "next/headers";
+
+import { DEMO_COOKIE, DEMO_EMAIL } from "@/lib/auth/demo";
 
 const allowedEmail = process.env.ALLOWED_EMAIL?.trim().toLowerCase();
 
@@ -24,6 +27,20 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       }
 
       return email === allowedEmail;
+    },
+
+    // 시연 모드면 세션 이메일을 데모 사용자로 바꿔 실제 데이터 대신 가상 데이터를 읽게 한다
+    async session({ session }) {
+      try {
+        const store = await cookies();
+        if (store.get(DEMO_COOKIE)?.value === "1" && session.user) {
+          session.user.email = DEMO_EMAIL;
+          session.user.name = "시연용 데모";
+        }
+      } catch {
+        // 요청 밖(프록시 등)에서는 쿠키를 읽을 수 없으므로 그대로 둔다
+      }
+      return session;
     },
 
     authorized({ auth, request }) {
