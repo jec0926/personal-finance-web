@@ -40,3 +40,10 @@ button, a { -webkit-tap-highlight-color: transparent; }
   .finance-secondary { @apply inline-flex min-h-10 items-center justify-center rounded-lg border border-gray-200 bg-white px-4 text-sm font-medium text-gray-700 transition hover:border-gray-300 hover:bg-gray-50; }
   .finance-panel { @apply border border-gray-200 bg-white; }
 }
+
+/* AI 재무 코치 패널이 열려 있으면 데스크톱에서 본문을 패널 폭만큼 비켜 준다 */
+@media (min-width: 1024px) {
+  body.chat-open .app-main {
+    padding-right: 400px;
+  }
+}

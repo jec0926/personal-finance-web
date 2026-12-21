@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
+import { ChatPanel } from "@/components/chat/chat-panel";
+
 import { DemoBanner, DemoToggle } from "./demo-toggle";
 
 import type {
@@ -266,10 +268,12 @@ export default function AppShell({
         </nav>
       </div>
 
-      <div className="min-w-0 flex-1">
+      <div className="app-main min-w-0 flex-1">
         <DemoBanner />
         {children}
       </div>
+
+      <ChatPanel />
     </div>
   );
 }

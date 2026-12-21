@@ -7,6 +7,7 @@ import { CostBreakdownPanel, type CostBreakdownData } from "@/components/plan/co
 import { IncomeBreakdownPanel, type IncomeBreakdownData } from "@/components/plan/income-breakdown-panel";
 import { ProjectionChart, SCENARIO_COLORS } from "@/components/plan/projection-chart";
 import { EmptyState, PageHeader, StatusBadge } from "@/components/ui/finance-ui";
+import { setChatView } from "@/lib/ai/chat-view";
 import {
   addMonths,
   type Baseline,
@@ -118,6 +119,12 @@ export default function SimulationPage() {
   const [data, setData] = useState<ApiData | null>(null);
   const [targets, setTargets] = useState<KpiTarget[]>([]);
   const [scenarios, setScenarios] = useState<Scenario[]>([]);
+
+  // 챗봇이 저장 전 편집값까지 기준으로 답하도록 지금 시나리오를 넘긴다
+  useEffect(() => {
+    setChatView({ scenarios: scenarios.map((row) => ({ name: row.name, params: { ...row.params } })) });
+    return () => setChatView({});
+  }, [scenarios]);
   const [chartKpi, setChartKpi] = useState<KpiCode>("SAVINGS_RATE");
   const [summaryScenario, setSummaryScenario] = useState(0);
   const [error, setError] = useState<string | null>(null);

@@ -1,11 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { getOrCreateAppUser } from "@/lib/auth/app-user";
+import { buildBaseline } from "@/lib/finance/plan/baseline";
 import { buildCostBreakdown, buildIncomeBreakdown } from "@/lib/finance/plan/cost-breakdown";
 import { findInstallmentCandidates } from "@/lib/finance/plan/installments";
 import {
-  addMonths,
-  type Baseline,
   DEFAULT_PARAMS,
   KPI_META,
   type KpiCode,
@@ -64,23 +63,7 @@ export async function GET() {
 
     const registered = new Set(obligations.map((row) => `${row.counterparty}|${row.monthlyAmount}`));
 
-    const baseline: Baseline | null = report.snapshot
-      ? {
-          startMonth: addMonths(report.currentMonth, 1),
-          windowMonths: report.kpiWindow,
-          revenue: report.kpi.avgRevenue,
-          opexFixed: report.kpi.avgOpexFixed,
-          opexVariable: report.kpi.avgOpexVariable,
-          debtService: report.kpi.avgDebtService,
-          liquid: report.assetBuckets.liquid,
-          savings: report.assetBuckets.savings,
-          invest: report.assetBuckets.invest,
-          movable: report.assetBuckets.movable,
-          otherAssets: report.assetBuckets.other,
-          debt: report.loanSummary.totalBalance || report.snapshot.totalLiabilities,
-          debtRate: report.loanSummary.weightedRate ?? 0,
-        }
-      : null;
+    const baseline = buildBaseline(report);
 
     const scenarios = scenarioResult.data?.length
       ? scenarioResult.data.map((row) => ({
