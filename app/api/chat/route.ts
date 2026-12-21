@@ -77,6 +77,7 @@ export async function POST(request: NextRequest) {
       headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
     });
   } catch (error) {
+    console.error(`[chat] failed page=${page.pathname}: ${error instanceof Error ? error.message : String(error)}`);
     return NextResponse.json(
       { success: false, error: error instanceof Error ? error.message : "답변을 만들지 못했습니다." },
       { status: 502 }

@@ -12,6 +12,7 @@ import "server-only";
  */
 
 const DEFAULT_CHAT_MODEL = "gemini-flash-latest";
+const FALLBACK_CHAT_MODEL = "gemini-flash-lite-latest";
 
 export type ChatTurn = { role: "user" | "model"; text: string };
 
@@ -38,38 +39,57 @@ export async function streamGeminiChat({
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error("GEMINI_API_KEY가 설정되지 않았습니다.");
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(chatModel())}:streamGenerateContent?alt=sse`;
-  const request = (withThinkingOff: boolean) =>
-    fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: system }] },
-        contents: turns.map((turn) => ({ role: turn.role, parts: [{ text: turn.text }] })),
-        generationConfig: {
-          maxOutputTokens,
-          temperature: 0.4,
-          // 생각(thinking) 단계를 끄면 첫 글자가 훨씬 빨리 온다
-          ...(withThinkingOff ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
-        },
-      }),
-      signal,
-    });
+  const call = (model: string, withThinkingOff: boolean) =>
+    fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: system }] },
+          contents: turns.map((turn) => ({ role: turn.role, parts: [{ text: turn.text }] })),
+          generationConfig: {
+            maxOutputTokens,
+            temperature: 0.4,
+            // 생각(thinking) 단계를 끄면 첫 글자가 훨씬 빨리 온다
+            ...(withThinkingOff ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+          },
+        }),
+        signal,
+      }
+    );
 
-  let response = await request(true);
+  const errorMessage = async (res: Response) => {
+    const json = await res.json().catch(() => null);
+    return String(json?.error?.message ?? `HTTP ${res.status}`);
+  };
+
+  const primary = chatModel();
+  let model = primary;
+  let response = await call(model, true);
+
   if (response.status === 400) {
     // 모델이 thinkingBudget 0을 받지 않으면 설정 없이 다시 요청한다
-    const json = await response.json().catch(() => null);
-    const message = String(json?.error?.message ?? "");
-    if (!/thinking/i.test(message)) throw new Error(`Gemini 호출 실패: ${message || "HTTP 400"}`);
-    response = await request(false);
+    const message = await errorMessage(response);
+    console.warn(`[chat] gemini 400 model=${model}: ${message.slice(0, 300)}`);
+    if (!/thinking/i.test(message)) throw new Error(`Gemini 호출 실패: ${message}`);
+    response = await call(model, false);
+  }
+
+  if ((response.status === 429 || response.status >= 500) && primary !== FALLBACK_CHAT_MODEL) {
+    // 과부하·한도 초과면 가벼운 모델로 한 번 더 시도한다
+    const message = await errorMessage(response);
+    console.warn(`[chat] gemini ${response.status} model=${model}, fallback to ${FALLBACK_CHAT_MODEL}: ${message.slice(0, 300)}`);
+    model = FALLBACK_CHAT_MODEL;
+    response = await call(model, true);
   }
 
   if (!response.ok || !response.body) {
-    const json = await response.json().catch(() => null);
-    const message = json?.error?.message ?? `HTTP ${response.status}`;
+    const message = await errorMessage(response);
+    console.error(`[chat] gemini failed ${response.status} model=${model}: ${message.slice(0, 300)}`);
     throw new Error(`Gemini 호출 실패: ${message}`);
   }
+  if (model !== primary) console.log(`[chat] answered by fallback model ${model}`);
 
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
